@@ -42,6 +42,7 @@ export function directorStatusLines(root) {
   const all = statusOf(root, events);
   const open = all.filter((s) => !TERMINAL.has(s.state));
   lines.push(`orders: ${all.length} in the log, ${open.length} not closed, ${all.length - open.length} closed or dropped; last event ${events.at(-1)?.ts ?? 'none'}.`);
+  if (events.some((e) => e.type === 'operation.logged' && e.payload?.operation === 'handover.asked' && e.payload.kind === 'unreadable')) lines.push('context: the measure of how full a session is is missing (the usage figures could not be read), so no handover is asked or enforced for it.');
   for (const s of open) lines.push(`  ${s.id} — ${s.state} — held by ${s.holder.who}${s.why ? ` — ${s.why}` : ''} — since ${s.since}`);
   return [...lines, ...gitPositionLines(root)];
 }

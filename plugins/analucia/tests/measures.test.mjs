@@ -27,11 +27,12 @@ test('human touches: the owner\'s moments from his decision to the signature; th
     ['order.state_changed', 'owner', 'ORD-0001', 90, { to: 'closed' }],
     ['operation.logged', 'owner', null, 120, { operation: 'later' }], // after the signature: not counted
   ]);
-  assert.equal(touchesOf(events, 'ORD-0001'), 2);
+  // ORD-0052 part 3: the owner's two moments plus the one click that started the run.
+  assert.equal(touchesOf(events, 'ORD-0001').total, 3);
   assert.equal(TOUCH_TARGET, 2);
   assert.equal(touchesOf(events, 'ORD-0002'), null, 'no decision, no measure');
   // Still open: counted up to now.
-  assert.equal(touchesOf(events.slice(0, 3), 'ORD-0001'), 1);
+  assert.equal(touchesOf(events.slice(0, 3), 'ORD-0001').total, 2);
 });
 
 test('active minutes: time inside the runs; a gap longer than 15 minutes is not counted', () => {
@@ -79,12 +80,12 @@ test('aos status --metric and aos status <ID> print the three measures; ESTADO s
   appendEvent(root, { type: 'run.started', actor: 'executor', subject: id, payload: { run: 1, budget: { max_minutes: 30, max_attempts: 2 } } });
   const metric = aos(root, ['status', '--metric']);
   assert.equal(metric.status, 0, metric.stderr);
-  assert.match(metric.stdout, /medidas: intervenciones humanas 1 \(meta 2\) · minutos activos \d+(\.\d)? · costo por modelo: no se conoce/);
+  assert.match(metric.stdout, /medidas: intervenciones humanas 2 \(meta 2\) · minutos activos \d+(\.\d)? · costo por modelo: no se conoce/);
   const one = aos(root, ['status', id]);
-  assert.match(one.stdout, /medidas: intervenciones humanas 1 \(meta 2\)/);
+  assert.match(one.stdout, /medidas: intervenciones humanas 2 \(meta 2\)/);
   const estado = aos(root, ['status', '--owner']);
   const lines = estado.stdout.trimEnd().split('\n');
-  assert.ok(lines.length <= 6, `${lines.length} lines`);
-  assert.ok(lines.some((l) => /^Hasta ahora has intervenido 1 vez\/veces en esta orden \(meta: 2\); minutos activos: \d+(\.\d)?\.$/.test(l)), estado.stdout);
+  assert.ok(lines.length <= 7, `${lines.length} lines`); // ORD-0052 part 3: one more line, the touches by kind
+  assert.ok(lines.some((l) => /^Hasta ahora has intervenido 2 vez\/veces en esta orden \(meta: 2\); minutos activos: \d+(\.\d)?\.$/.test(l)), estado.stdout);
   assert.doesNotMatch(estado.stdout, /\busted\b|\bsu\b|\bsus\b/i);
 });

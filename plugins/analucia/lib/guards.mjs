@@ -15,8 +15,13 @@ import { loadDenylist, matchingRules } from './denylist.mjs';
 import { tokenPatterns } from './secret-patterns.mjs';
 import { directorStatusLines } from './director-status.mjs';
 import { declaredDirector } from './session-names.mjs';
+import { laneRefusal } from './executor-lane.mjs';
+import { closedRunRefusal, openBackground } from './background.mjs';
+import { secondSessionLine } from './run-session.mjs';
+import { handoverRefusal } from './handover.mjs';
 import { sessionEnded, sessionStarted } from './sessions.mjs';
-import { RuleError } from './state.mjs';
+import { RuleError, replay } from './state.mjs';
+import { createHash } from 'node:crypto';
 
 const toPosix = (p) => p.split(sep).join('/');
 export const HALT_REL = '.analucia/HALT';
@@ -37,6 +42,15 @@ export function findRoot(start) {
 
 export function sessionStart(root, input = {}) {
   const out = [];
+  // ORD-0052 part 1 item 3 (OBS-258): a session that starts where the open run is held by a live session is told so first.
+  try {
+    const session = typeof input.session_id === 'string' && input.session_id ? input.session_id : null;
+    const events = readLog(root).events;
+    if (session && !declaredDirector(root, session, events)) {
+      const line = secondSessionLine(events, session, openRuns(events));
+      if (line) out.push(line, '');
+    }
+  } catch { /* the line is a help; the resume below stands */ }
   try {
     out.push(derive(root).resume.trimEnd());
   } catch (x) {
@@ -47,18 +61,8 @@ export function sessionStart(root, input = {}) {
   try {
     if (typeof input.session_id === 'string' && declaredDirector(root, input.session_id)) out.push('', ...directorStatusLines(root));
   } catch { /* the line is a help; the resume above stands */ }
-  const agent = { tool: 'claude-code' };
-  if (typeof input.model === 'string') agent.model = input.model;
-  if (typeof input.session_id === 'string') agent.session = input.session_id;
-  try {
-    // ORD-0041 part 5 (AMD-0015 §5): a session that declared the role director under this session id stays a
-    // director when the hook runs again (a resume, a compaction, a clear); it is not declared executor.
-    if (!declaredDirector(root, agent.session)) {
-      appendEvent(root, { type: 'role.declared', actor: 'executor', subject: null, agent, payload: { role: 'executor', source: typeof input.source === 'string' ? input.source : 'startup' } });
-    }
-  } catch (x) {
-    out.push('', `Analucia: role.declared was not recorded (${x.code}: ${x.message}).`);
-  }
+  // ORD-0050 part 7 item 3: no session is declared executor by default; a session keeps the role it declared
+  // (a resume, a compaction, a clear) and one that declared none stays without a role until it does.
   // AMD-0007 §2: the session, after the resume was derived, so the new session is not shown as interrupted.
   try {
     sessionStarted(root, input);
@@ -124,10 +128,38 @@ export function checkWriteback(root, input = {}) {
     return `Analucia: the event log is broken at .analucia/events.jsonl line ${broken.line} (${broken.code}: ${broken.message}). `
       + 'Do not edit the log. If only session lines that were not committed are affected, the owner repairs it with REPARAR ("aos repair-log"); otherwise the director restores it from git and confirms with "aos verify-log" before anyone continues.';
   }
-  const runs = runsFor(root, input).mine;
+  const events = readLog(root).events;
+  const waiting = replay(events).orders;
+  const runs = runsFor(root, input).mine.filter((r) => !waiting[r.id]?.waiting); // ORD-0050 part 7: a run that waits for the owner lets the turn end
   if (!runs.length) return null;
-  return runs.map(({ id, run }) => `Analucia: run ${run ?? '?'} of ${id} is still open. Before ending, the executor records its outcome: `
+  // ORD-0059 part 2 (OBS-263): a background task recorded open for this session is a legitimate wait: the turn ends, the run stays
+  // open and the task wakes the executor when it ends. Once the task is recorded stopped, the hold applies again.
+  if (openBackground(events, hookSession(input)).length) return null;
+  const text = runs.map(({ id, run }) => `Analucia: run ${run ?? '?'} of ${id} is still open. Before ending, the executor records its outcome: `
     + `aos run finish ${id} --outcome <done|blocked|needs_decision|budget_exhausted|parts_cap|failed> --evidence .analucia/evidence/${id}/report.md`).join('\n');
+  return sayOnce(root, input, text);
+}
+
+// ORD-0050 part 7 item 5 (OBS-183, OBS-242): the Stop hook never says the same thing twice in a row in one session; the
+// second time it lets the turn end. Returns the text, or null when this session heard exactly it last.
+export function sayOnce(root, input, text) {
+  const session = hookSession(input);
+  if (!session) return text;
+  const hash = createHash('sha256').update(text).digest('hex').slice(0, 16);
+  const events = readLog(root).events;
+  const last = [...events].reverse().find((e) => e.type === 'operation.logged' && e.payload?.operation === 'stop.said' && e.payload.session === session);
+  if (last?.payload.hash === hash) return null;
+  appendEvent(root, { type: 'operation.logged', actor: 'system', subject: null, payload: { operation: 'stop.said', session, hash } });
+  return text;
+}
+
+// A run of this session that waits for the owner: one line, said once, and the turn ends.
+export function waitingStopNote(root, input = {}) {
+  if (!existsSync(logPath(root)) || verifyChain(readFileSync(logPath(root)))) return null;
+  const orders = replay(readLog(root).events).orders;
+  const mine = runsFor(root, input).mine.filter((r) => orders[r.id]?.waiting);
+  if (!mine.length) return null;
+  return sayOnce(root, input, mine.map((r) => `Analucia: the run of ${r.id} waits for the owner: ${orders[r.id].waiting.for}. The turn may end; when he says it is done: aos run continue ${r.id}`).join('\n'));
 }
 
 // ORD-0043 part 1 (OBS-164): a compaction is never blocked: compacting does not end a run. What the PreCompact hook
@@ -357,6 +389,16 @@ export function preToolUse(root, input = {}) {
     return `Analucia: blocked ${tool} on ${owned.join(', ')}: E_OWNER_DATA the path is a file only the owner writes (owner_data in .analucia/project.json). `
       + 'Tell the owner what should change and why; reading stays free.';
   }
+  // ORD-0051 part 6 item 6 (OBS-249), ORD-0052 part 2: a session whose run is finished writes no file and commits nothing, by
+  // any tool; the next run opens from the director. It comes before the lane so that its one line is the one said.
+  const closedRun = closedRunRefusal(root, input);
+  if (closedRun) return closedRun;
+  // ORD-0050 part 1 (OBS-218, OBS-226): the executor's lane.
+  const lane = laneRefusal(root, input);
+  if (lane) return lane;
+  // ORD-0050 part 7 (OBS-232, OBS-233): a director above the handover threshold writes no draft until the handover exists.
+  const over = handoverRefusal(root, input, (p) => repoRelative(root, p));
+  if (over) return over;
   let paths = [];
   if (FILE_TOOLS[tool]) {
     const rel = repoRelative(root, ti[FILE_TOOLS[tool]]);
@@ -568,6 +610,7 @@ function commitChecks(root, commits) {
   const started = new Set();
   const open = new Set();
   const finished = new Map();
+  const closed = new Set();
   const late = [];
   const logFile = join(root, '.analucia', 'events.jsonl');
   if (existsSync(logFile)) {
@@ -577,6 +620,8 @@ function commitChecks(root, commits) {
         if (e.type === 'run.started') { started.add(e.subject); open.add(e.subject); }
         // ORD-0041 part 8 (AMD-0015 §6): the last run.finished of each order, and whether a run of it is open now.
         if (e.type === 'run.finished') { open.delete(e.subject); finished.set(e.subject, e.ts); }
+        // ORD-0051 part 5 item 4: an order already closed has nothing left to protect; its commits pass (the merge to main).
+        if (e.type === 'order.state_changed' && e.payload?.to === 'closed') closed.add(e.subject);
       } catch { /* blank line */ }
     }
   }
@@ -592,7 +637,7 @@ function commitChecks(root, commits) {
       const when = Number(git(root, ['log', '-1', '--format=%ct', sha]).stdout.trim()) * 1000;
       for (const id of valid) {
         const end = finished.get(id);
-        if (end && !open.has(id) && when > Date.parse(end)) late.push(`${short} carries the trailer of ${id} and is dated after its last run.finished (${end})`);
+        if (end && !open.has(id) && !closed.has(id) && when > Date.parse(end)) late.push(`${short} carries the trailer of ${id} and is dated after its last run.finished (${end})`);
       }
     }
     for (const a of addedLines(root, sha)) {
@@ -728,6 +773,14 @@ export function checkPush(root, { remote = 'origin', url, refs = [], env = proce
   if (toProtected.length) throw new RuleError('E_PROTECTED_PUSH', `push refused: this push inside an agent session updates the protected branch ${toProtected.map((r) => r.replace('refs/heads/', '')).join(', ')}. An agent pushes the branch of its order; the owner brings work to the protected branch (the step to main of "aos sign", at their own terminal)`);
   // SPEC-0004 §4–§5: every commit being pushed.
   const { range, commits } = pushedCommits(root, remote);
+  refuseCommits(root, commits, { range, project });
+  return { owner, url: redactUrl(remoteUrl), range, commits: commits.length };
+}
+
+// The checks of the guard on a list of commits (SPEC-0004 §4–§5): forbidden names, secret patterns, order trailers and
+// commits made after the run. It throws the error of the first kind found. One function: the pre-push hook calls it for
+// what a push carries, and FIRMAR calls it for the commits it applies on the default branch itself (ORD-0054 part 1).
+export function refuseCommits(root, commits, { range, project = projectOf(root) } = {}) {
   const { trailers, secrets, late } = commitChecks(root, commits);
   const deny = denylistProblems(root, commits, project);
   if (deny.missing) throw new RuleError('E_DENYLIST', `push refused: .analucia/project.json names a release_denylist and ${deny.missing}. The owner restores the file, or removes the key`);
@@ -735,7 +788,6 @@ export function checkPush(root, { remote = 'origin', url, refs = [], env = proce
   if (secrets.length) throw fail('E_SECRET', `push refused: ${secrets.length} added line(s) in ${range} match a secret pattern (values not shown)`, secrets);
   if (trailers.length) throw fail('E_NO_ORDER_TRAILER', `push refused: ${trailers.length} commit(s) in ${range} change code outside an order`, trailers);
   if (late.length) throw fail('E_COMMIT_AFTER_FINISH', `push refused: ${late.length} commit(s) in ${range} were made after the run of their order was finished, with no run open`, late);
-  return { owner, url: redactUrl(remoteUrl), range, commits: commits.length };
 }
 
 // ORD-0043 part 12: the path the hook uses to find the plugin carries no version number. A copy of the plugin inside

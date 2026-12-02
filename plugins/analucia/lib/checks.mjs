@@ -118,7 +118,8 @@ export function runChecks(root, { lsRemote: ls = lsRemote, now = new Date(), ins
   // plugin_active
   let events = [];
   try { events = readLog(root).events; } catch { /* no log */ }
-  const startup = events.filter((e) => e.type === 'role.declared' && e.payload?.source === 'startup').at(-1);
+  // ORD-0050 part 7 item 3: the start hook no longer declares a role; the session it records proves the plugin is active.
+  const startup = events.filter((e) => (e.type === 'session.start' || e.type === 'role.declared') && e.payload?.source === 'startup').at(-1);
   // OBS-104: the install commands name the plugin's marketplace, never this project's repository. ORD-0029 A: Claude
   // Code loads a project-scope plugin only in the exact folder it was installed for (not in a subfolder of it).
   const where = installFor(root, install);

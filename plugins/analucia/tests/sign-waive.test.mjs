@@ -111,7 +111,8 @@ test('a failed check of substance is never offered; neither is a mix of substanc
     const r = await sign(root, o.opts);
     assert.deepEqual([r.signed, r.failed], [[], ['ORD-0001']]);
     assert.equal(waiveQuestions(o), 0, 'no waiver is offered');
-    assert.equal(o.asked.length, 0, 'nothing passed: not even CLOSE is asked');
+    // ORD-0051 part 5 item 2: a failed order may be given back; only that note is asked (Enter leaves it), never CLOSE
+    assert.deepEqual(o.asked.filter((q) => !/^Note for the executor about ORD-0001/.test(String(q))), [], 'nothing passed: not even CLOSE is asked');
     assert.equal(stateOf(root), 'delivered');
     assert.equal(readLog(root).events.some((e) => e.type === 'owner.signed'), false);
   }

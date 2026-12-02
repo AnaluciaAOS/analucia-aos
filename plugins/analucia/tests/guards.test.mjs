@@ -124,7 +124,7 @@ test('Stop: check-writeback blocks while a run is open or the chain is broken; P
   blocked(aos(root, ['check-writeback']), /event log is broken at \.analucia\/events\.jsonl line 3/, /director restores it from git/);
 });
 
-test('SessionStart: derives, prints resume.md as context, and records role.declared with an agent', () => {
+test('SessionStart: derives, prints resume.md as context, records the session and declares no role', () => {
   const root = project();
   const r = hook(root, 'SessionStart', { source: 'startup', model: 'claude-opus-5-5' });
   allowed(r);
@@ -132,12 +132,12 @@ test('SessionStart: derives, prints resume.md as context, and records role.decla
   assert.match(r.stdout, /## Pending signatures/);
   assert.ok(existsSync(join(root, '.analucia', 'views', 'resume.md')));
   // AMD-0007 §2: role.declared, then session.start with the same session.
-  const [e, s] = readLog(root).events.slice(-2);
+  // ORD-0050 part 7 item 3: the start hook declares no role; only the session is recorded.
+  const events = readLog(root).events;
+  const s = events.at(-1);
   assert.equal(s.type, 'session.start');
   assert.deepEqual(s.payload, { session: 'sess-1', order: null, provider: 'claude-code', source: 'startup' });
-  assert.equal(e.type, 'role.declared');
-  assert.equal(e.actor, 'executor');
-  assert.deepEqual(e.agent, { tool: 'claude-code', model: 'claude-opus-5-5', session: 'sess-1' });
+  assert.equal(events.some((x) => x.type === 'role.declared'), false);
   assert.equal(aos(root, ['validate']).status, 0);
   halt(root, { reason: 'stop all', isTTY: true });
   assert.match(hook(root, 'SessionStart', {}).stdout, /HALT: halted by the owner since .*: stop all/);

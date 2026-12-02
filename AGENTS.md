@@ -27,17 +27,16 @@ CLI: `node plugins/analucia/bin/aos.mjs <command>` (written `aos <command>` belo
 3. Evidence: `.analucia/evidence/ORD-NNNN/report.md` (template `plugins/analucia/templates/report.md`) with raw command outputs and the fixed section `## Evidencia` (per figure: total and base, sample, the decision it serves), ending in `OUTCOME: <outcome>`. Before finishing: `aos report check ORD-NNNN`.
 4. `aos run finish ORD-NNNN --outcome <o> --evidence <path>`:
    done → delivered · blocked / needs_decision → blocked (`--blocked-by ASK-NNNN` or `--reason`) · budget_exhausted / parts_cap (the cap of parts of a run) / failed → queued.
-5. Stop. After `run finish` you commit nothing: what you find goes to the report as pending (the push guard refuses such a commit, `E_COMMIT_AFTER_FINISH`). Then, if `aos dispatch --brief` names a next run, propose it in the new-session card; the owner clicks.
+5. Stop. Then, if `aos dispatch --brief` names a next run, propose it in the new-session card; the owner clicks.
 - To stop an order on purpose: `aos pause ORD-NNNN --reason "…"` (closes the run as `blocked`); later `aos resume-order ORD-NNNN` (a new run). It also leaves `blocked` once the block has ended: `aos resume-order ORD-NNNN --reason "<why>"` (or `aos unblock`), never `aos event append`. `.analucia/views/queue.md` shows what comes next.
 - Owner-only commands (`aos sign`, `aos init`, `aos halt`, `aos resume`, `aos ceo import`, `aos repair-log`, `aos permissions apply`): only the owner answers, at their own terminal; never run them yourself.
 - A document for the owner uses `plugins/analucia/templates/owner-review-doc.md` and ends with `## Decisiones`: nothing he must decide is left "out of scope". Finalize it first (later only `## Estado` may change). Then `aos review request <path> --order ORD-NNNN`; he decides in `aos sign`; apply the corrections of `resume.md`, request again. Never write a `review.decision`.
 - A director file looks wrong → `run finish … --outcome needs_decision` and stop. Do not fix it.
-- STOP ≠ SUCCESS: `blocked` is for something that prevents the work. When only the owner's review is missing, the outcome is `done`.
-- One session per order or per role; commit at the end of each part. Before ending or compacting with a run open: `aos run handoff ORD-NNNN --next "…"`. A new session reads `resume.md`, the handoff on disk, takes the run (`aos run take`) and never starts another.
+- One session per order or per role; commit at the end of each part. A new session reads `resume.md`, the handoff on disk, takes the run (`aos run take`) and never starts another.
 
 ### Owner data and controls
 - A data file of the owner has one writer; never overwrite it without comparing first (`plugins/analucia/templates/owner-data-file.md`).
-- `owner_data` files (project.json) are the owner's: never write them. Versioned or not: quote `aos tracked <path>`.
+- Versioned or not: quote `aos tracked <path>`.
 - An expected value says which rule must produce it, and its unit, not only the number.
 - A control (guard, check, test of a computation) calls the same function the product uses, never a copy.
 

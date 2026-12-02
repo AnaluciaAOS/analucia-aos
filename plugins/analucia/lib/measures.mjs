@@ -7,14 +7,59 @@ import { decisionOf } from './status.mjs';
 export const TOUCH_TARGET = 2;
 export const IDLE_GAP_MS = 15 * 60000;
 
-// One touch is one moment of the owner: his events with the same timestamp are one command he ran. Null when the
-// order has no recorded decision. Counts to the signature, or to now while the order is open.
+const SIGN_OPS = new Set(['drafts_placed']);
+const OK_OUTCOMES = new Set(['done', 'parts_cap']);
+
+// ORD-0052 part 3 (OBS-248): the owner's real touches on one order, by kind. A touch is one moment of the owner:
+//   ask, sign   — his events in the log; the events with the same timestamp are one command he ran
+//                 (ask: the request and the asks he answers; sign: PLACE, the signature, CLOSE)
+//   other       — any other moment of his (a review word, a merge, a launcher the log records)
+//   run_clicks  — each run of the order started from a card: one `run.started` is one click
+//   corrections — each amendment placed after a run that ended in something other than done or parts_cap
+// What the log cannot see (a message to the director, a step on a web page) is not guessed and not counted.
+// Null when the order has no recorded decision. Counts to the signature, or to now while the order is open.
+// { total, ask, sign, run_clicks, corrections, other }
 export function touchesOf(events, id) {
   const d = decisionOf(events, id);
   if (!d) return null;
   const closed = events.findIndex((e, i) => i >= d.index && e.subject === id && e.type === 'order.state_changed' && e.payload?.to === 'closed');
-  const end = closed === -1 ? events.length - 1 : closed;
-  return new Set(events.slice(d.index, end + 1).filter((e) => e.actor === 'owner').map((e) => e.ts)).size;
+  const window = events.slice(d.index, (closed === -1 ? events.length - 1 : closed) + 1);
+  const moments = new Map(); // ts -> kind (sign wins over ask, ask over other)
+  const rank = { other: 0, ask: 1, sign: 2 };
+  for (const e of window) {
+    if (e.actor !== 'owner') continue;
+    // An event that names another order is that order's touch; one that names none (a launcher) is counted.
+    if (e.subject && e.subject !== id && !e.type.startsWith('ask.') && !(Array.isArray(e.payload?.orders) && e.payload.orders.includes(id))) continue;
+    if (!e.subject && Array.isArray(e.payload?.orders) && !e.payload.orders.includes(id)) continue;
+    const kind = e.type === 'owner.signed' || (e.type === 'operation.logged' && SIGN_OPS.has(e.payload?.operation)) || (e.type === 'order.state_changed' && e.payload?.to === 'closed') ? 'sign'
+      : e.type === 'decision.recorded' || e.type.startsWith('ask.') ? 'ask' : 'other';
+    if (!moments.has(e.ts) || rank[kind] > rank[moments.get(e.ts)]) moments.set(e.ts, kind);
+  }
+  const t = { total: 0, ask: 0, sign: 0, run_clicks: 0, corrections: 0, other: 0 };
+  for (const kind of moments.values()) t[kind] += 1;
+  let lastOutcome = null;
+  for (const e of window) {
+    if (e.subject !== id) continue;
+    if (e.type === 'run.started') t.run_clicks += 1;
+    if (e.type === 'run.finished') lastOutcome = e.payload?.outcome ?? null;
+    if (e.type === 'record.amended' && lastOutcome !== null && !OK_OUTCOMES.has(lastOutcome)) t.corrections += 1;
+  }
+  t.total = t.ask + t.sign + t.run_clicks + t.corrections + t.other;
+  return t;
+}
+
+// The variables of the line "<ID>: N toques (meta 2): pedir X, firmar Y, clics de corrida Z, correcciones W", the same
+// for ESTADO and `aos status --metric`.
+export function touchKindVars(id, t) {
+  return { id, n: t.total, target: TOUCH_TARGET, ask: t.ask, sign: t.sign, clicks: t.run_clicks, corrections: t.corrections, other: t.other };
+}
+
+// The orders ESTADO lists: each open one, and the last three closed ones (by the order of their closing in the log).
+export function touchOrdersOf(events, orders) {
+  const open = Object.keys(orders).filter((id) => !['closed', 'rejected', 'superseded', 'cancelled'].includes(orders[id].state)).sort();
+  const closedIds = [];
+  for (const e of events) if (e.type === 'order.state_changed' && e.payload?.to === 'closed' && e.subject && !closedIds.includes(e.subject)) closedIds.push(e.subject);
+  return [...closedIds.slice(-3), ...open].filter((id, i, a) => a.indexOf(id) === i && touchesOf(events, id));
 }
 
 // Inside a run the clock moves from one event of the log to the next; a gap longer than `gapMs` is not counted.

@@ -165,7 +165,9 @@ test('aos next and the SessionStart line carry the warning in one line with the 
   const warn = next.stderr.trimEnd().split('\n').filter((l) => /0\.4\.0/.test(l));
   assert.equal(warn.length, 1);
   assert.match(warn[0], /0\.6\.0/);
-  assert.match(warn[0], /bin\/aos\.mjs" update/);
+  // ORD-0055 part 1 item 3: the warning names the launcher, never a command with the path of an installed version.
+  assert.match(warn[0], /double-click ACTUALIZAR/);
+  assert.doesNotMatch(warn[0], /aos\.mjs|\bnode\b/);
   const hook = aos(dir, ['hook', 'session-start'], env, JSON.stringify({ cwd: dir, session_id: 's1', hook_event_name: 'SessionStart' }));
   assert.equal(hook.status, 0);
   assert.equal(hook.stdout.split('\n').filter((l) => /0\.4\.0/.test(l) && /update/.test(l)).length, 1);

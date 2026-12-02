@@ -21,6 +21,15 @@ export function ownerWord(prompt) {
   return kind ? { word, exact: true, kind } : null;
 }
 
+// ORD-0051 part 5 item 7 (OBS-253): the words the owner types at FIRMAR (CLOSE, MERGE, PLACE, CONFIRM, GIVEBACK and
+// their Spanish forms) are read by this one function: case and outer spaces are ignored. It is still a typed word, never
+// an Enter: an empty answer is no word.
+export const TYPED_WORDS = { close: ['CLOSE', 'CERRAR'], merge: ['MERGE', 'UNIR'], place: ['PLACE', 'COLOCAR'], confirm: ['CONFIRM', 'CONFIRMAR'], giveback: ['GIVEBACK', 'DEVOLVER'] };
+export const typedWord = (answer, kind) => {
+  const a = String(answer ?? '').trim().toUpperCase();
+  return a !== '' && (TYPED_WORDS[kind] ?? []).includes(a);
+};
+
 // Acts on the word and returns the one line of context for the session. Never throws: a log that cannot be written
 // does not stop the stop.
 export function handleOwnerWord(root, input, found, t) {

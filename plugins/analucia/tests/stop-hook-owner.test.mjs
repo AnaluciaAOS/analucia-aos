@@ -41,7 +41,7 @@ test('aos run start records the session that starts the run; only that session i
   const root = project();
   const started = aos(root, ['run', 'start', 'ORD-0001'], 'session-A');
   assert.equal(started.status, 0, started.stderr);
-  const event = readLog(root).events.at(-1);
+  const event = readLog(root).events.filter((e) => e.type === 'run.started').at(-1);
   assert.deepEqual([event.type, event.agent.session], ['run.started', 'session-A']);
   // The owner of the run is blocked, with the command that records the outcome.
   const owner = stop(root, { session_id: 'session-A', hook_event_name: 'Stop' });
@@ -130,14 +130,14 @@ test('the SessionStart hook no longer declares executor for a session that decla
   const root = project([]);
   const roles = () => readLog(root).events.filter((e) => e.type === 'role.declared').map((e) => `${e.actor}:${e.agent?.session}`);
   assert.equal(hookStart(root, 'session-D').status, 0);
-  assert.deepEqual(roles(), ['executor:session-D'], 'a new session is an executor until it says otherwise');
+  assert.deepEqual(roles(), [], 'ORD-0050 part 7: a new session declares nothing until it asks to');
   assert.equal(aos(root, ['role', 'declare', 'director', '--scope', '.analucia/drafts/**'], 'session-D').status, 0);
-  // Resumed, compacted or cleared: the hook runs again and must not turn it back into an executor.
+  // Resumed, compacted or cleared: the hook runs again and declares nothing.
   for (const source of ['resume', 'compact', 'clear']) assert.equal(hookStart(root, 'session-D', source).status, 0);
-  assert.deepEqual(roles(), ['executor:session-D', 'director:session-D']);
-  // Another session is still declared executor, and the director session is still recorded as a session.
+  assert.deepEqual(roles(), ['director:session-D']);
+  // Another session declares nothing either, and the director session is still recorded as a session.
   assert.equal(hookStart(root, 'session-E').status, 0);
-  assert.deepEqual(roles(), ['executor:session-D', 'director:session-D', 'executor:session-E']);
+  assert.deepEqual(roles(), ['director:session-D']);
   assert.equal(readLog(root).events.filter((e) => e.type === 'session.start' && e.payload.session === 'session-D').length, 4);
   assert.equal(stop(root, { session_id: 'session-D' }).status, 0);
 });

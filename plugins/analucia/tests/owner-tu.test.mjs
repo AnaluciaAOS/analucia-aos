@@ -23,6 +23,7 @@ const THIRD_PERSON = [
   'w.o.5.2', 'next.open_run', 'ceo.ask_path', 'hook.draft_hint', 'drafts.none', 'plan.claude_move', 'claude_md.next', 'w.code', 'w.owner_data',
   'outcome.parts_cap', 'ids.no_code', 'ids.title', 'docs.ok', 'preflight.ok_none', 'preflight.none', 'next.block_ended', 'next.preflight_failed',
   'hook.wrong_project.named', 'review.group', 'sign.rework', 'update.not_found', 'ostatus.part_all',
+  'sign.first_run_director', // "escribe AVANZA en su sesión": the session of the director (ORD-0051 part 5 item 3)
 ];
 
 const strings = JSON.parse(read('i18n/es.json')).strings;

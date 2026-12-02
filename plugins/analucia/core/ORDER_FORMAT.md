@@ -31,6 +31,7 @@ Nested keys, block lists (`- item`), multi-line values and comments are not acce
 | `budget_max_attempts` | yes | Positive integer |
 | `aliases` | no | Inline list of former titles or IDs (renaming keeps the old name here) |
 | `depends_on` | no | Inline list of record IDs |
+| `depends_why` | in a draft with `depends_on` | One line: why the order cannot start before them (ORD-0050) |
 | `absorbs` | no | Inline list of record IDs |
 | `parent` | no | One order ID (for phases) |
 | `amends`, `supersedes`, `reverts` | no | A record ID, or an inline list of them |

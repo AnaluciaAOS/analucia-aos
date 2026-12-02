@@ -2,12 +2,13 @@
 // An executor registers a document (review.requested, with the LF-normalised sha256 of its bytes); the owner decides in
 // "aos sign" (review.decision: approve, comment or reject, with a note). A decision belongs to the content it reviewed:
 // when the file changes, the decision stops counting and the document is waiting again. A decision never closes an order.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { hashLF } from './lock.mjs';
 import { appendEvent, readLog } from './log.mjs';
 import { writeReviewPage } from './markdown.mjs';
+import { refuseOwnerCommand, reviewCommandProblem } from './owner-steps.mjs';
 import { RuleError, replay } from './state.mjs';
 
 export const REVIEW_DECISIONS = ['approve', 'comment', 'reject'];
@@ -87,6 +88,8 @@ export function requestReview(root, path, { order, agent, now = new Date() } = {
   if (TEXT_DOC_RE.test(rel)) {
     const problem = decisionsProblem(readFileSync(join(root, rel), 'utf8'));
     if (problem) throw new RuleError('E_REVIEW_DECISIONS', `${rel}: ${problem}`);
+    // ORD-0055 part 1 item 4 (OBS-256): what the document asks of the owner is a decision, never a command.
+    refuseOwnerCommand(reviewCommandProblem(readFileSync(join(root, rel), 'utf8')), `the document ${rel} (its sections "## Para el dueño" and "## Decisiones")`);
   }
   appendEvent(root, { type: 'review.requested', actor: 'executor', subject: order, agent, payload: { path: rel, sha256, order } }, { now });
   return { path: rel, sha256, order };
@@ -106,6 +109,54 @@ function workingOrderAt(events, index) {
   return open.at(-1) ?? null;
 }
 
+const OPEN_ORDER = (o) => o && !['closed', 'rejected', 'superseded', 'cancelled'].includes(o.state);
+// The open order whose order file names `path` (its scope), or null.
+function claimantOf(root, orders, path) {
+  for (const id of Object.keys(orders).sort()) {
+    if (!OPEN_ORDER(orders[id])) continue;
+    try {
+      if (readFileSync(join(root, '.analucia', 'orders', `${id}.md`), 'utf8').includes(path)) return id;
+    } catch { /* no order file: no claim */ }
+  }
+  return null;
+}
+
+// ORD-0051 part 5 item 4 (AMD-0036): the time (ms) of the last commit of the open order `id` that changed the content a review
+// binds to on `path` (a change of the "## Estado" section only is not one), or null when its branch has no such commit. An
+// approval given before that time does not count: the file was changed again after it, even if it came back to the same bytes.
+function lastContentCommit(root, id, path) {
+  if (!id) return null;
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  const branches = git(['for-each-ref', '--format=%(refname)', `refs/heads/${id.toLowerCase()}-*`]).stdout.split('\n').filter(Boolean);
+  if (!branches.length) return null;
+  const blob = (sha) => { const r = spawnSync('git', ['-C', root, 'show', `${sha}:${path}`], { encoding: 'buffer' }); return r.status === 0 ? reviewHash(r.stdout) : null; };
+  const log = git(['log', '--format=%H %ct', '-n', '40', ...branches, '--', path]).stdout.split('\n').filter(Boolean);
+  for (const line of log) {
+    const [sha, ct] = line.split(' ');
+    const parent = git(['rev-parse', '-q', '--verify', `${sha}^`]);
+    if (parent.status !== 0 || blob(sha) !== blob(parent.stdout.trim())) return Number(ct) * 1000;
+  }
+  return null;
+}
+
+// ORD-0051 part 6 item 4: the commits of the open order `id` that changed the content a review binds to on `path`, after
+// `sinceMs`: [{ sha, subject }], oldest first. It is what FIRMAR names when an approval no longer counts.
+function contentCommitsSince(root, id, path, sinceMs) {
+  if (!id) return [];
+  const git = (args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+  const branches = git(['for-each-ref', '--format=%(refname)', `refs/heads/${id.toLowerCase()}-*`]).stdout.split('\n').filter(Boolean);
+  if (!branches.length) return [];
+  const blob = (sha) => { const r = spawnSync('git', ['-C', root, 'show', `${sha}:${path}`], { encoding: 'buffer' }); return r.status === 0 ? reviewHash(r.stdout) : null; };
+  const out = [];
+  for (const line of git(['log', '--format=%H %ct %s', '-n', '40', ...branches, '--', path]).stdout.split('\n').filter(Boolean)) {
+    const [sha, ct, ...subject] = line.split(' ');
+    if (Number(ct) * 1000 <= sinceMs) continue;
+    const parent = git(['rev-parse', '-q', '--verify', `${sha}^`]);
+    if (parent.status !== 0 || blob(sha) !== blob(parent.stdout.trim())) out.push({ sha: sha.slice(0, 7), subject: subject.join(' ') });
+  }
+  return out.reverse();
+}
+
 export function reviewState(root, events = readLog(root).events) {
   const docs = new Map();
   const orders = replay(events).orders;
@@ -122,15 +173,26 @@ export function reviewState(root, events = readLog(root).events) {
   return [...docs.values()].sort((a, b) => (a.path < b.path ? -1 : 1)).map((d) => {
     const current = fileHash(root, d.path);
     // Only an owner decision about this exact content, made after the latest request, counts.
-    const counting = d.decisions.filter((x) => x.actor === 'owner' && x.sha256 === current && x.after === (d.requested?.i ?? null)).at(-1) ?? null;
+    // ORD-0051 part 5 item 4: and not one given before the last commit of the open order on this file.
+    const claimed = orders[d.order]?.state === 'closed' ? claimantOf(root, orders, d.path) : null;
+    const lastCommit = lastContentCommit(root, OPEN_ORDER(orders[d.order]) ? d.order : claimed, d.path);
+    const counting = d.decisions.filter((x) => x.actor === 'owner' && x.sha256 === current && x.after === (d.requested?.i ?? null) && (lastCommit === null || Date.parse(x.ts) >= lastCommit)).at(-1) ?? null;
     const latest = d.decisions.at(-1) ?? null;
     const status = !current ? 'missing' : counting ? counting.decision : 'waiting';
+    // An approval that a later commit voided: the owner decision on this content that the time rule discarded.
+    const discarded = !counting && lastCommit !== null ? d.decisions.filter((x) => x.actor === 'owner' && x.decision === 'approve' && x.sha256 === current && x.after === (d.requested?.i ?? null)).at(-1) : null;
+    const voidedBy = discarded ? contentCommitsSince(root, OPEN_ORDER(orders[d.order]) ? d.order : claimed, d.path, Date.parse(discarded.ts)) : [];
     const correction = d.last === 'review.decision' && latest && NOTE_REQUIRED.has(latest.decision) ? latest : null;
     // A document whose order is closed is not shown for that order when another order changed it: it is reviewed in
     // the order that was working when it was requested again (OBS-195).
     const worker = d.requested ? workingOrderAt(events, d.requested.i) : null;
-    const shownIn = orders[d.order]?.state === 'closed' && worker && worker !== d.order ? worker : d.order;
-    return { path: d.path, order: d.order, shownIn, sha256: current, requested: d.requested && { ts: d.requested.ts, sha256: d.requested.sha256 }, decision: counting, status, correction };
+    let shownIn = orders[d.order]?.state === 'closed' && worker && worker !== d.order ? worker : d.order;
+    // ORD-0051 part 5 item 5 (OBS-246): a document of a closed order that an open order names in its scope belongs to
+    // that order, and is not asked about while that order still has a run to do (queued, active or blocked).
+    const claim = orders[d.order]?.state === 'closed' ? claimantOf(root, orders, d.path) : null;
+    if (claim) shownIn = claim;
+    const waitsFor = claim && ['queued', 'active', 'blocked'].includes(orders[claim].state) ? claim : null;
+    return { path: d.path, order: d.order, shownIn, waitsFor, voidedBy, sha256: current, requested: d.requested && { ts: d.requested.ts, sha256: d.requested.sha256 }, decision: counting, status, correction };
   });
 }
 
@@ -185,7 +247,7 @@ export function openWithSystemViewer(abs) {
 // words have Spanish forms (APROBAR, COMENTAR, RECHAZAR, ABRIR); a note may follow the word on the same line.
 export const REVIEW_WORDS = { approve: 'approve', aprobar: 'approve', comment: 'comment', comentar: 'comment', reject: 'reject', rechazar: 'reject', open: 'open', abrir: 'open' };
 export async function reviewDocuments(root, { t, ask, out, now = new Date(), open = openWithSystemViewer, order = null, announce = true, docs = null, heading = null }) {
-  const waiting = docs ?? waitingReviews(root).filter((d) => !order || (d.shownIn ?? d.order) === order);
+  const waiting = docs ?? waitingReviews(root).filter((d) => !d.waitsFor && (!order || (d.shownIn ?? d.order) === order));
   if (!waiting.length) return [];
   if (announce) out(t('review.waiting', { n: waiting.length }));
   if (heading) out(heading);

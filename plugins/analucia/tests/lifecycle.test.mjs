@@ -13,7 +13,9 @@ import { replay } from '../lib/state.mjs';
 import { validateEvent, validateFile, validateTree } from '../lib/validate.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
-const aos = (root, args, input) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: input ?? '' });
+const cliEnv = { ...process.env };
+delete cliEnv.CLAUDE_CODE_SESSION_ID; // the session of the machine that runs the tests is not the session of the run
+const aos = (root, args, input) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: input ?? '', env: cliEnv });
 
 const orderText = (id, { minutes = 30, attempts = 2 } = {}) => [
   '---', `id: ${id}`, 'title: Lifecycle fixture', 'kind: build', 'created: 2026-10-20',

@@ -6,6 +6,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ownerCommandProblem } from './executor-lane.mjs';
+import { topicDraftId } from './ids.mjs';
+import { readLog } from './log.mjs';
+import { touchesOf } from './measures.mjs';
+import { lastSuiteCall } from './not-worse.mjs';
 
 export const reportRel = (id) => `.analucia/evidence/${id}/report.md`;
 const TEMPLATE = fileURLToPath(new URL('../templates/report.md', import.meta.url));
@@ -24,7 +29,9 @@ export function reportLinesOf(root, id) {
     const p = join(root, rel);
     if (!existsSync(p)) continue;
     try {
-      const v = JSON.parse(readFileSync(p, 'utf8'));
+      const as = topicDraftId(root, id);
+      const raw = readFileSync(p, 'utf8');
+      const v = JSON.parse(as ? raw.split('{id}').join(as) : raw);
       return Array.isArray(v.report_lines) ? v.report_lines.filter((x) => x && typeof x.name === 'string' && typeof x.pattern === 'string') : [];
     } catch { return []; }
   }
@@ -46,15 +53,56 @@ export function missingLines(text, entries) {
 }
 export const missingSections = (text) => FIXED_SECTIONS.filter((s) => !s.test(linesOf(text))).map((s) => s.name);
 
+// ORD-0060 part 1 (OBS-227, OBS-230): what the owner is told is true. A report is refused when a claim it makes is
+// contradicted by the log or by the recorded whole-suite call. Each problem: { claim, found, who }.
+const TOUCHES_LINE = /^Touches of this order: (\d+) \(target 2\)\s*$/;
+const SUITE_LINE = /^Suite total: (\d+) tests in one call, (\d+) passed, (\d+) failed\s*$/;
+const OWNER = '(?:el due(?:ñ|n)o|due(?:ñ|n)o|owner)';
+const VERB = '(?:aprob(?:ó|o)|acept(?:ó|o)|vio|approved|accepted|saw)';
+const ACCEPTED = new RegExp(`(?<![\\p{L}])${OWNER}(?![\\p{L}])[^.\\n]{0,40}?(?<![\\p{L}])${VERB}(?![\\p{L}])`, 'iu');
+
+export function reportClaimProblems(root, id, { text } = {}) {
+  if (text === undefined) {
+    try { text = readFileSync(join(root, reportRel(id)), 'utf8'); } catch { return []; }
+  }
+  const lines = linesOf(text);
+  let events = null;
+  try { events = readLog(root).events; } catch { events = null; }
+  const problems = [];
+  const touches = lines.map((l) => TOUCHES_LINE.exec(l)).find(Boolean);
+  if (touches && events) {
+    const t = touchesOf(events, id);
+    const said = Number(touches[1]);
+    if (!t || t.total !== said) {
+      const kinds = t ? `ask ${t.ask}, sign ${t.sign}, run clicks ${t.run_clicks}, corrections ${t.corrections}, other ${t.other}` : 'no decision is recorded';
+      problems.push({ claim: `Touches of this order: ${said}`, found: `the log shows ${t ? t.total : 'no measure'} (${kinds})`, who: 'executor: write the figure the log gives' });
+    }
+  }
+  const suite = lines.map((l) => SUITE_LINE.exec(l)).find(Boolean);
+  if (suite) {
+    const call = lastSuiteCall(root, id);
+    const said = suite.slice(1, 4).map(Number);
+    if (!call) problems.push({ claim: suite[0], found: 'no whole-suite call is recorded for this order', who: `executor: run "aos check suite ${id}" in one call, then write its figures` });
+    else if (call.ran !== said[0] || call.passed !== said[1] || call.failed !== said[2]) {
+      problems.push({ claim: suite[0], found: `the last whole-suite call recorded ${call.ran} tests, ${call.passed} passed, ${call.failed} failed`, who: 'executor: write the figures of the recorded call' });
+    }
+  }
+  if (events && !events.some((e) => e.type === 'review.decision' && e.actor === 'owner' && (e.subject === id || e.payload?.order === id))) {
+    const hit = lines.find((l) => ACCEPTED.test(l));
+    if (hit) problems.push({ claim: hit.trim(), found: `the log has no review.decision of the owner for ${id}`, who: 'executor: say what the report asks the owner to accept, not that he did' });
+  }
+  return problems;
+}
+
 // aos report check <ID> (and `aos run finish --outcome done`, which names its own evidence file): what the report as
-// it is lacks. { path, exists, entries, lines: [missing { name, pattern }], sections: [missing fixed sections] }.
+// it is lacks. { path, exists, entries, lines: [missing { name, pattern }], sections: [missing fixed sections], claims }.
 export function reportCheck(root, id, { path = reportRel(id) } = {}) {
   const entries = reportLinesOf(root, id);
   const p = join(root, path);
   let text = null;
   try { text = existsSync(p) ? readFileSync(p, 'utf8') : null; } catch { text = null; }
   if (text === null) return { path, exists: false, entries, lines: entries, sections: FIXED_SECTIONS.map((s) => s.name) };
-  return { path, exists: true, entries, lines: missingLines(text, entries), sections: missingSections(text) };
+  return { path, exists: true, entries, lines: missingLines(text, entries), sections: missingSections(text), owner_command: ownerCommandProblem(text), claims: reportClaimProblems(root, id, { text }) };
 }
 
 // One missing line, as it is printed: its name and the form it must have.
@@ -63,7 +111,7 @@ export const missingLine = ({ name, pattern }) => `${name} (a line that matches 
 // aos report template <ID>: the skeleton of the report, with the fixed sections and one line to fill per entry.
 export function reportTemplate(root, id) {
   const entries = reportLinesOf(root, id);
-  const text = readFileSync(TEMPLATE, 'utf8').replace(/\r\n/g, '\n').split('ORD-NNNN').join(id);
+  const text = readFileSync(TEMPLATE, 'utf8').replace(/\r\n/g, '\n').split('ORD-NNNN').join(topicDraftId(root, id) ?? id);
   if (!entries.length) return text;
   const block = [
     '## Lines this report must carry',

@@ -195,5 +195,7 @@ test('aos tracked: under version control, ignored (by which rule of which file),
 test('the rules block says it, in one line each', () => {
   const block = blockTemplate();
   assert.match(block, /`aos tracked <path>`/);
-  assert.match(block, /`owner_data`/);
+  // ORD-0055 part 2: the owner_data line left the block after its replay (OBS-136, lib/rules-locks.mjs); the lock says it.
+  assert.doesNotMatch(block, /`owner_data`/);
+  assert.match(readFileSync(new URL('../docs/RULES-DETAIL.md', import.meta.url), 'utf8'), /`owner_data` in `\.analucia\/project\.json`/);
 });

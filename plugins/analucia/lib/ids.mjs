@@ -100,6 +100,11 @@ export function nextId(root, kind, { events } = {}) {
   return formatId(kind, Math.max(0, ...numbers) + 1, { code: projectCode(root) });
 }
 
+// ORD-0050 part 2 item 6: every command that takes an order ID takes a draft by its topic (`draft-<topic>`), read with
+// `{id}` replaced in memory by the ID it would get now. null when `key` is not a draft by topic.
+export const TOPIC_KEY_RE = /^draft-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const topicDraftId = (root, key) => (TOPIC_KEY_RE.test(String(key)) ? nextId(root, 'order') : null);
+
 // ---------- the prefix a record of this project may carry ----------
 
 const CODED_KINDS = new Set(['order', 'amendment', 'ask']);

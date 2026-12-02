@@ -20,6 +20,14 @@ import { readProject } from './cost.mjs';
 import { scanFiles } from './denylist.mjs';
 import { ORDER_COMMIT, readBranches, resolveOrderCommit, resolveRun, usesOrderCommit } from './verify-refs.mjs';
 import { renderedNext } from './errors.mjs';
+import { finishLocks } from './executor-lane.mjs';
+import { CLOSED_RUN_LINE, closedRunSession, finishBackgroundProblem } from './background.mjs';
+import { refuseIfLiveSession } from './run-session.mjs';
+import { orderTip } from './approval-commit.mjs';
+import { nextId } from './ids.mjs';
+import { startProfileWarnings } from './order-linter.mjs';
+import { changedTests } from './check-library.mjs';
+import { cutLine, outputOf, runLimited } from './check-limit.mjs';
 
 const orderPath = (root, id) => join(root, '.analucia', 'orders', `${id}.md`);
 const PLUGIN_JSON = fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url));
@@ -73,8 +81,10 @@ export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, o
   // An order admitted or started without a verify file has no start condition to try: as before this part.
   if (!rel && optional) return { has: false, file: null };
   if (!rel) throw new RuleError('E_FILE_MISSING', `${id} has no verify file (.analucia/verify/${id}.json, or .analucia/drafts/${id}.json for a draft)`);
-  const text = readFileSync(join(root, rel), 'utf8');
-  const schema = validateVerifyText(text, `${id}.json`);
+  // ORD-0050 part 2 item 6: a draft by its topic is read with {id} replaced in memory by the ID it would get now.
+  const topicDraft = /^draft-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? { topic: id.slice('draft-'.length), as: nextId(root, 'order') } : null;
+  const text = topicDraft ? readFileSync(join(root, rel), 'utf8').split('{id}').join(topicDraft.as) : readFileSync(join(root, rel), 'utf8');
+  const schema = validateVerifyText(text, `${topicDraft?.as ?? id}.json`);
   if (schema.length) throw new RuleError(schema[0].code, `${rel}: ${schema[0].message}`);
   const { preflight = [] } = JSON.parse(text);
   // ORD-0042 part 5: every preflight includes the built-in check "push account", one per remote the order may push
@@ -90,7 +100,7 @@ export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, o
   if (guard) builtin.push({ name: 'push guard installed', passed: guard.passed, detail: guard.detail });
   // ORD-0047 part 3 (OBS-205): a project that names its tests (project.json "tests") has its baseline recorded by the
   // preflight, on the tree as it is before the work: once per order (an existing baseline is never overwritten).
-  if (readProject(root)?.tests && !existsSync(join(root, baselineRel(id)))) {
+  if (!topicDraft && readProject(root)?.tests && !existsSync(join(root, baselineRel(id)))) {
     try {
       const b = testsBaseline(root, id, { now });
       builtin.push({ name: 'tests baseline', passed: true, detail: `${b.ran} test(s) recorded in ${b.path}; ${b.failing.length} already failing` });
@@ -108,20 +118,22 @@ export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, o
     return result;
   });
   const own = preflight.map((c, i) => {
-    const r = spawnSync(bash, ['-c', c.run], { cwd: root, encoding: 'utf8', timeout: 15 * 60000, maxBuffer: 64 * 1024 * 1024 });
+    const lim = runLimited(bash, root, c.run);
+    const r = lim.r;
     const exit = r.status ?? -1;
-    const result = { name: c.name, exit, expect_exit: c.expect_exit, passed: exit === c.expect_exit };
+    const result = { name: c.name, exit, expect_exit: c.expect_exit, passed: exit === c.expect_exit, ...(lim.cut ? { cut: true, limit_ms: lim.ms } : {}) };
     onCheck(result);
-    report.push(`## preflight ${i + 1}: ${c.name}`, '', `$ ${c.run}`, `exit ${exit} (expected ${c.expect_exit}): ${result.passed ? 'PASS' : 'FAIL'}`, '', '```', `${(r.stdout ?? '') + (r.stderr ?? '') + (r.error ? `\n${r.error.message}` : '')}`.trimEnd(), '```', '');
+    report.push(`## preflight ${i + 1}: ${c.name}`, '', `$ ${c.run}`, `exit ${exit} (expected ${c.expect_exit}): ${result.passed ? 'PASS' : 'FAIL'}`, '', '```', outputOf(lim), '```', '');
     return result;
   });
   const results = [...first, ...own];
   const failed = results.filter((r) => !r.passed).map((r) => r.name);
   report.push(`result: ${failed.length ? `FAILED (${failed.length} of ${results.length})` : `all ${results.length} preflight checks passed`}`);
-  const dir = join(root, '.analucia', 'evidence', id);
+  const evDir = topicDraft ? `.analucia/drafts/.preflight/${topicDraft.topic}` : `.analucia/evidence/${id}`;
+  const dir = join(root, evDir);
   mkdirSync(dir, { recursive: true });
   const n = readdirSync(dir).filter((f) => /^preflight-\d+\.txt$/.test(f)).length + 1;
-  const evidence = `.analucia/evidence/${id}/preflight-${String(n).padStart(2, '0')}.txt`;
+  const evidence = `${evDir}/preflight-${String(n).padStart(2, '0')}.txt`;
   writeFileSync(join(root, evidence), `${report.join('\n')}\n`);
   return { has: true, file: rel, results, passed: failed.length === 0, failed, evidence };
 }
@@ -210,6 +222,10 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
   const budget = readOrderBudget(root, id);
   const { events } = readLog(root);
   refuseDirectorRun(root, agent, events, 'start a run');
+  // ORD-0052 part 2 (OBS-249): a session whose run is closed starts no run; the next one opens in its own session.
+  if (closedRunSession(events, agent?.session)) throw new RuleError('E_RUN_CLOSED', CLOSED_RUN_LINE);
+  // ORD-0052 part 1 (OBS-258): an order whose run is open and has a live session is gone on in that session.
+  refuseIfLiveSession(events, openRunOf(events, id), id, agent?.session ?? null, now);
   const order = replay(events).orders[id];
   if (!order) throw new RuleError('E_TRANSITION', `${id} has no record.created event; the director must create and queue it`);
   // ORD-0043 part 6: an order the owner sent back for corrections is active with no open run; its next run starts
@@ -239,7 +255,13 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
   if (rework) payload.rework = true;
   else appendEvent(root, { type: 'order.state_changed', actor: 'executor', subject: id, agent, payload: { from: 'queued', to: 'active' } }, { now });
   const { line } = appendEvent(root, { type: 'run.started', actor: 'executor', subject: id, agent, payload }, { now });
-  return { run: attempts + 1, budget, line, tier, warnings, rework };
+  // ORD-0061 part 1 item 3: the permission profile in force, compared with the order's commands before the first command of
+  // the run. It never refuses the run: it warns, and records the list so the report can name each warned command not run.
+  const profile = startProfileWarnings(root, id);
+  if (profile.length) {
+    appendEvent(root, { type: 'operation.logged', actor: 'system', subject: id, agent, payload: { operation: 'profile.preflight', run: attempts + 1, warned: profile.map((h) => ({ command: h.command, rule: h.rule, kind: h.kind, part: h.part })) } }, { now });
+  }
+  return { run: attempts + 1, budget, line, tier, warnings, rework, profile };
 }
 
 // AMD-0005 §2: the executor pauses an active order. The open run ends with outcome `blocked`, then the order
@@ -323,11 +345,17 @@ export const hasEvidenciaSection = (text) => /^## Evidencia\s*$/m.test(String(te
 
 // ORD-0043 part 6 (OBS-165): the owner's corrections at the signature send a delivered order back for rework, with
 // the transition delivered -> active that the state table has. The executor starts the next run with `aos run start`.
-export function sendBackForRework(root, id, { documents = 0, isTTY, now = new Date() } = {}) {
+// ORD-0051 part 5 item 2: a delivered or verified order goes back with the owner's note (`note`, at least 10 letters);
+// it is queued at once (active -> queued) so the dispatcher proposes the next run.
+export const GIVEBACK_MIN_NOTE = 10;
+export function sendBackForRework(root, id, { documents = 0, isTTY, now = new Date(), note = null } = {}) {
   if (!isTTY) throw new RuleError('E_OWNER_TTY', 'sending an order back for corrections is the owner\'s decision, made in "aos sign" at their own terminal; stdin is not a TTY');
   const order = replay(readLog(root).events).orders[id];
-  if (!order || order.state !== 'delivered') throw new RuleError('E_TRANSITION', `${id} is "${order?.state ?? 'unknown'}"; only a delivered order goes back for corrections`);
-  appendEvent(root, { type: 'order.state_changed', actor: 'owner', subject: id, payload: { from: 'delivered', to: 'active', reason: `corrections by the owner at the signature (${documents} document(s)); back to the executor for rework` } }, { now });
+  if (!order || !['delivered', ...(note ? ['verified'] : [])].includes(order.state)) throw new RuleError('E_TRANSITION', `${id} is "${order?.state ?? 'unknown'}"; only a delivered order goes back for corrections`);
+  if (note !== null && String(note).trim().length < GIVEBACK_MIN_NOTE) throw new RuleError('E_MISSING_FIELD', `the note to the executor needs at least ${GIVEBACK_MIN_NOTE} letters`);
+  const reason = note ? `given back by the owner: ${String(note).trim().replace(/\s+/g, ' ')}` : `corrections by the owner at the signature (${documents} document(s)); back to the executor for rework`;
+  appendEvent(root, { type: 'order.state_changed', actor: 'owner', subject: id, payload: { from: order.state, to: 'active', reason } }, { now });
+  if (note) appendEvent(root, { type: 'order.state_changed', actor: 'owner', subject: id, payload: { from: 'active', to: 'queued', reason } }, { now });
 }
 
 // ORD-0043 part 5 (OBS-163, SPEC-0002 as amended by the order): another session takes an open run. The calling
@@ -337,12 +365,15 @@ export function runTake(root, id, { agent, now = new Date() } = {}) {
   readOrderBudget(root, id); // E_NO_ORDER when the order file is missing
   const { events } = readLog(root);
   refuseDirectorRun(root, agent, events, 'take a run');
+  if (closedRunSession(events, agent?.session)) throw new RuleError('E_RUN_CLOSED', CLOSED_RUN_LINE);
   const open = openRunOf(events, id);
   if (!open) throw new RuleError('E_TRANSITION', `${id} has no open run to take (state "${replay(events).orders[id]?.state ?? 'none'}")`);
   const session = typeof agent?.session === 'string' && agent.session ? agent.session : null;
   if (!session) throw new RuleError('E_MISSING_FIELD', 'the calling session is not known (no session id in the environment), so the run cannot be given to it; run "aos run take" from the session that goes on with the order');
   const run = open.event.payload?.run ?? null;
   if (open.session === session) return { run, session, from: session, taken: false };
+  // ORD-0052 part 2: a closed session takes no run. Part 1: a run whose session is live is not taken.
+  refuseIfLiveSession(events, open, id, session, now);
   appendEvent(root, { type: 'operation.logged', actor: 'executor', subject: id, agent, payload: { operation: 'run.take', run, session, from: open.session } }, { now });
   return { run, session, from: open.session, taken: true };
 }
@@ -363,6 +394,9 @@ export function runFinish(root, id, { outcome, evidence, blockedBy, reason, now 
   if (!order || order.state !== 'active' || !started) {
     throw new RuleError('E_TRANSITION', `${id} has no open run (state "${order?.state ?? 'none'}"); use "aos run start ${id}" first`);
   }
+  // ORD-0051 part 6 item 6 (OBS-249): a run is not closed while its session leaves a task in the background.
+  const background = finishBackgroundProblem(events, typeof agent?.session === 'string' ? agent.session : null);
+  if (background) throw new RuleError('E_RUN_BACKGROUND', background);
   // ORD-0043 part 4 (OBS-166): finished work is never ended as blocked. A blocked order is not offered for
   // signature, so work that is complete would have no way to the owner: only the owner's review missing is `done`.
   let work = null;
@@ -381,11 +415,17 @@ export function runFinish(root, id, { outcome, evidence, blockedBy, reason, now 
   // ORD-0043 part 13 (OBS-169): an order is not delivered while its report lacks a line the verify file looks for.
   // The same function as `aos report check`. Any other outcome is not held by it.
   if (outcome === 'done') {
-    const lacking = reportCheck(root, id, { path: evidence }).lines;
+    const checked = reportCheck(root, id, { path: evidence });
+    const lacking = checked.lines;
+    if (checked.claims?.length) {
+      throw new RuleError('E_REPORT_LINES', `the report ${evidence} claims what the log or the recorded tests contradict: ${checked.claims.map((c) => `"${c.claim}" (${c.found}; ${c.who})`).join('; ')}. Correct it, check with "aos report check ${id}", then finish again. Nothing was recorded, the run stays open and no attempt was consumed`);
+    }
     if (lacking.length) {
       throw new RuleError('E_REPORT_LINES', `the report ${evidence} lacks ${lacking.length} line(s) that the verify file of ${id} looks for: ${lacking.map(missingLine).join('; ')}. Write each line in its exact form, check with "aos report check ${id}", then finish again. Nothing was recorded, the run stays open and no attempt was consumed`);
     }
   }
+  // ORD-0050 part 1: the locks of the executor's lane, one function; none of them records anything.
+  finishLocks(root, id, { outcome, evidence });
   const minutes = (now.getTime() - Date.parse(started.ts)) / 60000;
   const payload = { run: started.payload.run, outcome };
   if (minutes > budget.max_minutes) payload.over_budget = true;
@@ -426,7 +466,7 @@ export function findBash() {
 
 // `onSample(s, total)` and `onCheck(result)` report progress while the checks run (ORD-0011), so a long
 // verification is visibly alive; the CLI prints them as they come.
-export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck = () => {} } = {}) {
+export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck = () => {}, limitMs } = {}) {
   const started = fixedNow ?? new Date();
   const changed = checkLock(root);
   if (changed.length) {
@@ -464,13 +504,13 @@ export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck =
       return { name: c.name, exit: null, expect_exit: c.expect_exit, passed: false, code: 'E_NO_ORDER_COMMIT', ...klass(c) };
     }
     const run = orderCommit ? resolveRun(c.run, orderCommit) : c.run;
-    const r = spawnSync(bash, ['-c', run], { cwd: root, encoding: 'utf8', timeout: 15 * 60000, maxBuffer: 64 * 1024 * 1024 });
+    const lim = runLimited(bash, root, run, { limitMs });
+    const r = lim.r;
     const exit = r.status ?? -1;
     const passed = exit === c.expect_exit;
     report.push(`## ${label}check ${i + 1}: ${c.name}`, '', `$ ${c.run}`, ...(run !== c.run ? [`resolved: $ ${run}`] : []), `exit ${exit} (expected ${c.expect_exit}): ${passed ? 'PASS' : 'FAIL'}`, '', '```');
-    report.push(`${(r.stdout ?? '') + (r.stderr ?? '') + (r.error ? `
-${r.error.message}` : '')}`.trimEnd(), '```', '');
-    return { name: c.name, exit, expect_exit: c.expect_exit, passed, ...klass(c) };
+    report.push(outputOf(lim), '```', '');
+    return { name: c.name, exit, expect_exit: c.expect_exit, passed, ...(lim.cut ? { cut: true, limit_ms: lim.ms } : {}), ...klass(c) };
   };
   // A check that passes is reported as soon as it finishes (ORD-0011); a failed one after its second run.
   const first = checks.map((c, i) => { const r = runCheck(c, i, ''); if (r.passed) onCheck(r); return r; });
@@ -501,6 +541,12 @@ ${r.error.message}` : '')}`.trimEnd(), '```', '');
   const groups = failedGroups(results);
   if (!allPassed) report.push(`failed checks of substance (${groups.substance.length}): ${groups.substance.join(', ') || 'none'}`, `failed checks of form (${groups.form.length}): ${groups.form.join(', ') || 'none'}`, '');
   if (repeated.length) report.push(`repeated once (${repeated.length}): ${repeated.join(', ')}`, '');
+  // ORD-0051 part 1 item 7: the tests whose expected result changed since the base the verify file names (the check
+  // `changed-tests --from <base>`), listed by file and test name in the evidence; FIRMAR shows their count before the CLOSE.
+  const changedList = changedTestsOfChecks(root, id, checks);
+  if (changedList) {
+    report.push(`changed tests (${changedList.length}) from ${changedList.from}:`, ...(changedList.length ? changedList.items.map((i) => `  - ${i.file}: "${i.test}" (${i.why})`) : ['  none']), '');
+  }
   report.push(`result: ${allPassed ? 'all checks passed' : 'FAILED'}`);
 
   const dir = join(root, '.analucia', 'evidence', id);
@@ -509,7 +555,8 @@ ${r.error.message}` : '')}`.trimEnd(), '```', '');
   const rel = `.analucia/evidence/${id}/verify-${String(n).padStart(2, '0')}.txt`;
   writeFileSync(join(root, rel), `${report.join('\n')}\n`);
   const now = fixedNow ?? new Date(); // events carry the time the checks finished
-  appendEvent(root, { type: 'evidence.attached', actor: 'system', subject: id, payload: { level: 'verified', path: rel, passed: allPassed, samples, repeated, checks: results } }, { now });
+  const verifiedCommit = orderTip(root, id); // ORD-0051 part 6 item 4: the commit this verification (and the signature on it) covers
+  appendEvent(root, { type: 'evidence.attached', actor: 'system', subject: id, payload: { level: 'verified', path: rel, passed: allPassed, samples, repeated, checks: results, ...(verifiedCommit ? { commit: verifiedCommit } : {}) } }, { now });
 
   let moved = false;
   // Re-read: an order can only be verified from "delivered".
@@ -518,8 +565,20 @@ ${r.error.message}` : '')}`.trimEnd(), '```', '');
     appendEvent(root, { type: 'order.state_changed', actor: 'system', subject: id, payload: { from: 'delivered', to: 'verified', evidence: rel } }, { now });
     moved = true;
   }
-  if (!allPassed) throw Object.assign(new RuleError('E_VERIFY_FAILED', `${results.filter((r) => !r.passed).length} of ${results.length} checks failed (substance: ${results.filter((r) => !r.passed && r.class !== 'form').length}, form: ${results.filter((r) => !r.passed && r.class === 'form').length}); see ${rel}`), { results, evidence: rel, groups });
-  return { results, evidence: rel, moved, samples, repeated, state: moved ? 'verified' : current.state };
+  if (!allPassed) throw Object.assign(new RuleError('E_VERIFY_FAILED', `${results.filter((r) => !r.passed).length} of ${results.length} checks failed (substance: ${results.filter((r) => !r.passed && r.class !== 'form').length}, form: ${results.filter((r) => !r.passed && r.class === 'form').length}); see ${rel}`), { results, evidence: rel, groups, changedTests: changedList?.length ?? 0 });
+  return { results, evidence: rel, moved, samples, repeated, state: moved ? 'verified' : current.state, changedTests: changedList?.length ?? 0 };
+}
+
+// The changed tests of an order whose verify file has the check `changed-tests --from <base>`: { from, items, length }, or null
+// when it has none (or git cannot read the range).
+function changedTestsOfChecks(root, id, checks) {
+  const run = checks.map((c) => String(c?.run ?? '')).find((r) => /\bcheck\s+changed-tests\b/.test(r) && /--from\s+\S+/.test(r));
+  if (!run) return null;
+  const from = /--from\s+(\S+)/.exec(run)[1].replace(/^["']|["']$/g, '');
+  try {
+    const r = changedTests(root, id, { from });
+    return r.error ? null : { from: from.slice(0, 12), items: r.items, length: r.items.length };
+  } catch { return null; }
 }
 
 // ORD-0043 part 2: the names of the failed checks, once each, in the two groups of the verify file.

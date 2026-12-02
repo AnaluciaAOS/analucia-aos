@@ -13,11 +13,13 @@ import { pauseOrder, resumeOrder } from '../lib/lifecycle.mjs';
 import { buildQueue } from '../lib/queue.mjs';
 import { installLauncher, sign } from '../lib/sign.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 delete env.CLAUDE_PROJECT_DIR;
-const aos = (root, args, input = '') => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input, env });
+delete env.CLAUDE_CODE_SESSION_ID; // the session of the machine that runs the tests is not the session of the run
+const aos = (root, args, input = '') => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input, env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
 const CONFIRM = { isTTY: true, ask: async () => 'CLOSE' };
 
@@ -54,7 +56,7 @@ function project(orders, { locale = 'en', remote = true, attempts = 2 } = {}) {
 }
 const deliver = (root, id) => {
   assert.equal(aos(root, ['run', 'start', id]).status, 0);
-  assert.equal(aos(root, ['run', 'finish', id, '--outcome', 'done', '--evidence', '.analucia/evidence/report.md']).status, 0);
+  { const r = aos(root, ["run", "finish", id, "--outcome", "done", "--evidence", ".analucia/evidence/report.md"]); assert.equal(r.status, 0, r.stderr + r.stdout); }
 };
 const stateOf = (root, id) => replay(readLog(root).events).orders[id].state;
 
@@ -161,7 +163,9 @@ test('a refused push is reported in one line and nothing else happens', async ()
   assert.equal(r.pushed, false);
   const refused = lines.filter((l) => l.startsWith('The push was refused:'));
   assert.equal(refused.length, 1);
-  assert.equal(lines.at(-1), refused[0], 'nothing after the refusal');
+  // after the refusal only the ERROR line of "GitHub is behind" (ORD-0051 part 5 item 1): FIRMAR never ends in OK then
+  assert.equal(lines.at(-2), refused[0]);
+  assert.match(lines.at(-1), /^ERROR: /);
   assert.ok(!refused[0].includes('\n'));
 });
 

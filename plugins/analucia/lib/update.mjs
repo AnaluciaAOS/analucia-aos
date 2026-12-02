@@ -8,6 +8,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve, sep } from 'node:path';
 import { PLUGIN, PLUGIN_DIR, claudeConfigDir } from './cli.mjs';
+import { gitNetwork } from './git-timeout.mjs';
+import { publicRemote } from './release-push.mjs';
 
 // The two marketplaces: the public tree keeps the first name, the private repository has its own.
 export const PUBLIC_MARKETPLACE = 'analucia-aos';
@@ -91,13 +93,45 @@ const fold = (p) => (process.platform === 'win32' ? posix(p).toLowerCase() : pos
 // { installed, newest } when the installed plugin is older than the newest version visible without the network, else
 // null. Installed: this copy when it runs from the plugin cache, else the newest copy in the cache of the
 // configuration folder. Visible: the marketplace copy next to that installation, and the plugin source of `root`.
-export function updateWarning(root, { env = process.env, pluginDir = PLUGIN_DIR } = {}) {
+function installedState(env, pluginDir) {
   const cfg = claudeConfigDir(env);
   const cache = join(cfg, 'plugins', 'cache');
   const inCache = fold(pluginDir).startsWith(`${fold(cache)}/`);
   const markets = existsSync(cache) ? readdirSync(cache).filter((m) => existsSync(join(cache, m, PLUGIN))) : [];
   const cached = markets.flatMap((m) => readdirSync(join(cache, m, PLUGIN)).filter((v) => existsSync(join(cache, m, PLUGIN, v, 'bin', 'aos.mjs'))));
-  const installed = inCache ? versionAt(pluginDir) : newest(cached);
+  return { cfg, cache, inCache, markets, installed: inCache ? versionAt(pluginDir) : newest(cached) };
+}
+
+// The version of the plugin installed on this computer (null when it cannot be told).
+export const installedVersion = ({ env = process.env, pluginDir = PLUGIN_DIR } = {}) => { const v = installedState(env, pluginDir).installed; return isVersion(v) ? v : null; };
+
+// ORD-0051 part 5 item 2 (OBS-254): { running, repo } when the plugin that runs here is not the version of the repository's
+// own copy of the plugin (plugins/analucia of the project), else null. The start summary says it in its first line.
+export function versionMismatch(root, { pluginDir = PLUGIN_DIR } = {}) {
+  const repo = root ? versionAt(join(root, 'plugins', PLUGIN)) : null;
+  const running = versionAt(pluginDir);
+  return isVersion(repo) && isVersion(running) && repo !== running ? { running, repo } : null;
+}
+
+// ORD-0051 part 5 item 2 (OBS-254): after a CLOSE that brought a higher plugin version to the default branch, one line.
+// { key, have, new } or null. `key` is sign.plugin_update when the public repository already has that version (the owner
+// presses UPDATE) and sign.plugin_pending when it does not yet. It installs nothing.
+export function pluginNews(root, into, { env = process.env, pluginDir = PLUGIN_DIR } = {}) {
+  const have = installedVersion({ env, pluginDir });
+  const shown = (ref) => { const r = spawnSync('git', ['-C', root, 'show', ref], { encoding: 'utf8' }); try { return r.status === 0 ? JSON.parse(r.stdout).version ?? null : null; } catch { return null; } };
+  const onMain = shown(`refs/heads/${into}:plugins/${PLUGIN}/.claude-plugin/plugin.json`);
+  if (!have || !isVersion(onMain) || compareVersions(onMain, have) <= 0) return null;
+  let published = false;
+  const remote = publicRemote(root);
+  if (spawnSync('git', ['-C', root, 'remote', 'get-url', remote], { encoding: 'utf8' }).status === 0 && gitNetwork(root, ['fetch', '-q', remote, 'main']).status === 0) {
+    const there = shown(`FETCH_HEAD:plugins/${PLUGIN}/.claude-plugin/plugin.json`);
+    published = isVersion(there) && compareVersions(there, onMain) >= 0;
+  }
+  return { key: published ? 'sign.plugin_update' : 'sign.plugin_pending', have, new: onMain };
+}
+
+export function updateWarning(root, { env = process.env, pluginDir = PLUGIN_DIR } = {}) {
+  const { cfg, cache, inCache, markets, installed } = installedState(env, pluginDir);
   if (!isVersion(installed)) return null;
   const own = inCache ? [fold(pluginDir).slice(fold(cache).length + 1).split('/')[0]] : markets;
   const visible = markets.filter((m) => own.includes(m.toLowerCase()) || own.includes(m)).map((m) => versionAt(join(cfg, 'plugins', 'marketplaces', m, 'plugins', PLUGIN)));

@@ -15,15 +15,17 @@ import { AOS_BIN } from '../lib/cli.mjs';
 import { blockTemplate } from '../lib/guards.mjs';
 import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const baseEnv = { ...process.env };
 delete baseEnv.CLAUDE_PROJECT_DIR;
 delete baseEnv.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
+const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
 const stop = (root, session, event = 'Stop') => spawnSync(process.execPath, [AOS, 'check-writeback'], { encoding: 'utf8', cwd: root, env: { ...baseEnv, CLAUDE_PROJECT_DIR: root }, input: JSON.stringify({ session_id: session, hook_event_name: event }) });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
-const HANDOFF = '.analucia/views/handoff-ORD-0001.md';
+const endSession = (root, session) => appendEvent(root, { type: 'session.end', actor: 'system', subject: null, agent: { tool: 'claude-code', session }, payload: { session, order: null, provider: 'claude-code', reason: 'other' } });
+const HANDOFF ='.analucia/views/handoff-ORD-0001.md';
 const CMD = `node "${AOS_BIN}"`;
 
 // One order with run 1 open, started by session-A, in a git repository with one commit of the order.
@@ -90,10 +92,11 @@ test('aos run take: another session becomes the owner of the open run; no new ru
   const root = running();
   assert.equal(stop(root, 'session-A').status, 2);
   assert.equal(stop(root, 'session-B').status, 0);
+  endSession(root, 'session-A'); // ORD-0052 part 1: a run whose session is live is not taken
   const r = aos(root, ['run', 'take', 'ORD-0001'], 'session-B');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /ORD-0001: run 1 is now owned by this session \(session-B\); it was owned by session-A/);
-  const taken = readLog(root).events.at(-1);
+  const taken = readLog(root).events.filter((e) => e.type === 'operation.logged').at(-1);
   assert.deepEqual([taken.type, taken.actor, taken.subject], ['operation.logged', 'executor', 'ORD-0001']);
   assert.deepEqual(taken.payload, { operation: 'run.take', run: 1, session: 'session-B', from: 'session-A' });
   assert.equal(taken.agent.session, 'session-B');
@@ -137,6 +140,7 @@ test('aos next: the owner of the run is told to finish it; another executor sess
   assert.match(next('session-A'), /^Next \(executor\): run 1 of ORD-0001 is open\. Finish the work/);
   assert.match(next(undefined), /^Next \(executor\): run 1 of ORD-0001 is open\. Finish the work/, 'with no session known, as before');
   assert.equal(next('session-B'), `Next (executor): run 1 of ORD-0001 is open in another session (session-A). Read the handoff .analucia/views/handoff-ORD-0001.md first, then take the run with: ${CMD} run take ORD-0001`);
+  endSession(root, 'session-A'); // ORD-0052 part 1: a run whose session is live is not taken
   assert.equal(aos(root, ['run', 'take', 'ORD-0001'], 'session-B').status, 0);
   assert.match(next('session-B'), /is open\. Finish the work/);
   assert.match(next('session-A'), /open in another session \(session-B\)/);
@@ -146,6 +150,6 @@ test('the rules block says it: commit at the end of each part, write the handoff
   const line = blockTemplate().split('\n').find((l) => /aos run take/.test(l));
   assert.ok(line);
   assert.match(line, /commit at the end of each part/i);
-  assert.match(line, /aos run handoff/);
+  assert.match(line, /the handoff on disk/); // ORD-0050 part 7: the line about writing it moved to the hooks
   assert.match(line, /never starts another/);
 });

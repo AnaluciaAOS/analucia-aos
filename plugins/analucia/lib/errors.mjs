@@ -2,6 +2,7 @@
 // next = one imperative sentence: what to do now. who = the role that must do it.
 // Each code has a page: plugins/analucia/docs/errors/<CODE>.md (aos explain <CODE>).
 import { renderCommands } from './cli.mjs';
+import { papercutCommand } from './papercuts.mjs';
 
 export const ERRORS = {
   E_ACCOUNT: { who: 'owner', next: 'Point the remote URL user and credential.https://github.com.username at the github_owner of .analucia/project.json, then push again.' },
@@ -24,6 +25,15 @@ export const ERRORS = {
   E_DIRECTOR_FILE_CHANGED: { who: 'director', next: 'Restore the listed director files from git, or re-issue them and refresh .analucia/director.lock.' },
   E_DRAFT_ASSUMES: { who: 'director', next: 'Fix what the message names (the base, a file, a command or a service the draft assumes), then run aos drafts again.' },
   E_DUPLICATE_KEY: { who: 'director', next: 'Remove the repeated key from the front matter so each key appears once.' },
+  E_EXECUTOR_LANE: { who: 'executor', next: 'Write with the Write or Edit tool only, and leave drafts to the director: report what you found in the report as pending.' },
+  E_RUN_BACKGROUND: { who: 'executor', next: 'Stop each task the message names (TaskStop, CronDelete, or ScheduleWakeup with stop), then finish the run again.' },
+  E_RUN_CLOSED: { who: 'executor', next: 'Write nothing: the next run opens from the director; answer with the one line the hook gave and let the turn end.' },
+  E_RUN_HAS_SESSION: { who: 'executor', next: 'Go on in the session that holds the run (the message names it) and open no other session for it.' },
+  E_RUN_UNPUSHED: { who: 'executor', next: 'Push the branch of the order to origin, then finish the run again.' },
+  E_RUN_UNCOMMITTED: { who: 'executor', next: 'Commit what is left with the trailer of the order (or remove what is yours and not part of it), push, then finish the run again.' },
+  E_REVIEW_NOT_REQUESTED: { who: 'executor', next: 'Request the review of each document for the owner that the order names with aos review request, then finish the run again.' },
+  E_OUTCOME_MISMATCH: { who: 'executor', next: 'Make the last line of the report and the outcome of the run the same, then finish the run again.' },
+  E_OWNER_COMMAND: { who: 'executor', next: 'Rewrite the text for the owner as what he decides or does with a click, naming the launcher the message gives, never a command to run, then run the command again.' },
   E_EVIDENCE_ENUM: { who: 'executor', next: 'Use one of the evidence_levels values from plugins/analucia/core/enums.json and write the event again with aos event append.' },
   E_FIELD_TYPE: { who: 'director', next: 'Change the value named in the message to the stated type (date YYYY-MM-DD, positive integer, inline list, object or string).' },
   E_FILE_MISSING: { who: 'executor', next: 'Create or point to the file named in the message; if it is a director file, finish the run with needs_decision.' },
@@ -43,9 +53,17 @@ export const ERRORS = {
   E_NOT_CONFIRMED: { who: 'owner', next: 'Run aos close again in your terminal and type CLOSE exactly to sign.' },
   E_NOT_LOCKED: { who: 'director', next: 'Add the order file and its sha256 (LF-normalized) to .analucia/director.lock, then run aos admit again.' },
   E_NO_ACCEPTANCE: { who: 'director', next: 'Add a ## Acceptance criteria section with at least one list item to the order.' },
+  E_NO_DECISION: { who: 'director', next: 'Record the owner\'s words with aos decision record, copy the same text into the decision line, or send the idea to aos backlog add.' },
+  E_RUN_NOT_OPEN: { who: 'executor', next: 'Start or take the run first (aos run start), or check the order with aos next; only an open run can wait for the owner.' },
+  E_HANDOVER: { who: 'director', next: 'Run aos handover --notes <file> with what is in progress and why, then tell the owner to open a new session.' },
+  E_LOOSE_FILE: { who: 'director', next: 'Delete the loose numbered file; a draft is named by its topic.' },
   E_NO_ORDER: { who: 'director', next: 'Write the order file .analucia/orders/ORD-NNNN.md; the executor does no work without it.' },
   E_NO_ORDER_COMMIT: { who: 'executor', next: 'Commit with the trailer Analucia-Order: ORD-NNNN of the order, then ask for verify.' },
   E_NO_ORDER_TRAILER: { who: 'executor', next: 'Amend the listed commit so its message ends with the trailer Analucia-Order: ORD-NNNN of the order you are running, then push again.' },
+  E_NOT_LIBRARY_CHECK: { who: 'director', next: 'Replace each check the message names by a library check (aos check --list) or the project test command, then run aos drafts again.' },
+  E_DENIED_COMMAND: { who: 'director', next: 'Rewrite the order so it asks for the allowed way the message names instead of the command the permission profile denies, then run aos drafts again.' },
+  E_ORDER_LINT: { who: 'director', next: 'Fix what the message names (a part without its check, the table "If this fails, do this", or a preflight check on a state a part changes), then run aos drafts again.' },
+  E_ORDER_MULTI_RUN: { who: 'director', next: 'Split the scope into two separate orders, each one run, and take out of the draft every plan per run and every spare run; then run aos drafts again.' },
   E_NO_ROLLBACK: { who: 'director', next: 'Write the rollback plan .analucia/rollback/ORD-NNNN.md, name it in the order rollback key and list it in director.lock.' },
   E_OUTCOME_ENUM: { who: 'executor', next: 'Use one of the run_outcomes values from plugins/analucia/core/enums.json and write the event again with aos event append.' },
   E_OWNER_DATA: { who: 'executor', next: 'Do not write the file: tell the owner what should change in it and why; only the owner writes the files listed in owner_data.' },
@@ -98,4 +116,8 @@ export function nextLine(code) {
 }
 
 // First line unchanged, plus the next line.
-export const withNext = (firstLine, code) => `${firstLine}\n${nextLine(code)}`;
+// ORD-0051 part 6 item 5: every refusal ends with the ready-made papercut command for it (used without a rule line).
+export function withNext(firstLine, code) {
+  const { head, tail } = papercutCommand(firstLine, code);
+  return `${firstLine}\n${nextLine(code)}\n  papercut: ${renderCommands(head)}${tail}`;
+}

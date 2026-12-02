@@ -50,7 +50,7 @@ test('the exact word halts the project through the same function as aos halt, fr
     assert.ok(existsSync(HALT(root)), word);
     const h = JSON.parse(readFileSync(HALT(root), 'utf8'));
     assert.equal(h.by, 'owner');
-    assert.equal(h.reason, `the owner said ${word.toUpperCase()} in the session EJECUTOR SHOP`);
+    assert.equal(h.reason, `the owner said ${word.toUpperCase()} in the session SHOP (sin rol)`);
     // The same record aos halt writes, and the one line for the session.
     const halted = readLog(root).events.filter((e) => e.type === 'operation.logged' && e.payload?.operation === 'halt');
     assert.equal(halted.length, 1);
@@ -97,7 +97,7 @@ test('a longer prompt that starts with a stop word does nothing: no halt, no rec
   assert.equal(recorded[0].actor, 'owner');
   assert.deepEqual({ ...recorded[0].payload, ts: undefined }, { operation: 'owner.word', word: 'ALTO', session: 's9', halted: true, ts: undefined });
   assert.ok(recorded[0].ts, 'the time is the time of the event');
-  assert.equal(JSON.parse(readFileSync(HALT(root), 'utf8')).reason, 'the owner said ALTO in the session EJECUTOR SHOP');
+  assert.equal(JSON.parse(readFileSync(HALT(root), 'utf8')).reason, 'the owner said ALTO in the session SHOP (sin rol)');
 });
 
 test('the punctuated forms halt the project', () => {

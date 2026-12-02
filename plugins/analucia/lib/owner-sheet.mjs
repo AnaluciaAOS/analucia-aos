@@ -6,6 +6,7 @@ import { CATALOG, LOCALES } from './catalog.mjs';
 import { enums } from './enums.mjs';
 import { hashLF, readLock } from './lock.mjs';
 import { appendEvent, readLog } from './log.mjs';
+import { askCommandProblem, refuseOwnerCommand } from './owner-steps.mjs';
 import { RuleError, replay } from './state.mjs';
 import { ASK_ID_RE, DEFAULT_DECIDE_OPTIONS, askBody, askOptions, parseFrontMatter, validateAskText } from './validate.mjs';
 import { readWorkbook, writeWorkbook } from './xlsx.mjs';
@@ -26,6 +27,7 @@ export function askOpen(root, id, { now = new Date() } = {}) {
   const text = bytes.toString('utf8');
   const problems = validateAskText(text, `${id}.md`);
   if (problems.length) throw new RuleError(problems[0].code, `${rel}:${problems[0].line}: ${problems[0].message}`);
+  refuseOwnerCommand(askCommandProblem(text), `the ask ${rel}`); // ORD-0055 part 1 item 4 (OBS-256)
   const s = replay(readLog(root).events);
   if (s.records[id] || s.asks[id]) throw new RuleError('E_RECORD_EXISTS', `${id} already exists in the event log`);
   const { fields } = parseFrontMatter(text);

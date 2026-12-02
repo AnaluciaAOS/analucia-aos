@@ -1,6 +1,5 @@
 // ORD-0029 A: the SessionStart hook says, in every case, where it found the project root (or that it found none).
 import { resolve, sep } from 'node:path';
-import { aosCommand } from './cli.mjs';
 import { personLocale } from './locale.mjs';
 import { catalog } from './onboarding.mjs';
 
@@ -14,7 +13,8 @@ export function sessionLocale(root) {
 // No .analucia/ in the session folder or any folder above it.
 export function notInitialisedLine(cwd) {
   const t = catalog(sessionLocale(null));
-  return t('session.not_initialised', { cwd: posix(cwd), cmd: `${aosCommand()} init` });
+  return t('session.not_initialised', { cwd: posix(cwd) }); // ORD-0055 part 1 item 3: the launcher, never a command
+
 }
 
 // The root line, printed right after the Status line; it names the session folder when it is a subfolder.

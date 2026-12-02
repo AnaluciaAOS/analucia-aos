@@ -4,7 +4,7 @@
 // .analucia/director.lock (written here, never by hand) and admits it. A draft that does not validate stays a draft
 // and its reason is shown. This replaces every hand-written placement script.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_DIR, aosCommand } from './cli.mjs';
@@ -18,8 +18,15 @@ import { appendEvent, logPath, timestampFor } from './log.mjs';
 import { replay } from './state.mjs';
 import { parseFrontMatter, validateLockText, validateOrderText, validateVerifyText } from './validate.mjs';
 import { readBranches } from './verify-refs.mjs';
+import { LINT_SINCE, kindOf, libraryProblems, lintOrder } from './order-linter.mjs';
+
+// ORD-0051 part 1: the library lock and the order linter apply to drafts created on or after this date.
+export { LINT_SINCE } from './order-linter.mjs';
 import { screensOf } from './smoke-check.mjs';
 import { assumesProblems, baseProblems, requestPath, requestProblems, secretAskProblems } from './draft-request.mjs';
+import { decisionProblems, dependsWhyProblems, draftDecision, oneDeliverableProblems } from './orders-from-decisions.mjs';
+
+export const rollbackName = (id) => `${id}.rollback.md`;
 
 export const DRAFTS_REL = '.analucia/drafts';
 export const DIRECTOR_ENTRY_REL = '.analucia/DIRECTOR.md';
@@ -135,6 +142,7 @@ export function listDrafts(root) {
   const ids = [...new Set(names.map((f) => /^([A-Z]{2,5}-[^.]+(?:\.[A-Z])?|draft-[a-z0-9-]+)\.(?:md|json)$/.exec(f)?.[1]).filter(Boolean))].sort();
   const records = replay(readEvents(root)).records;
   let branches;
+  const events = readEvents(root);
   const wouldBe = nextOrderId(root); // what a draft named by topic is validated as: the ID it would get now
   let given = wouldBe;
   return ids.map((id) => {
@@ -146,6 +154,8 @@ export function listDrafts(root) {
     const problems = [];
     const warnings = [];
     let title = '';
+    let entry_risk = null;
+    let rollbackFile = null;
     if (!topic && !ID_RE.test(id)) problems.push(`E_ID_FORMAT ${id} is not an order ID (ORD-0000, or <CODE>-0000 with the project code); ${NAMING_LINE}`);
     else if (!topic) warnings.push(`${id} is named with a number: it is placed as it is, but ${NAMING_LINE}`);
     const prefix = topic ? null : prefixProblem(root, id, { exists: Boolean(records[id]) });
@@ -174,8 +184,25 @@ export function listDrafts(root) {
       problems.push(...businessRuleProblems(text, order));
       if (kind === 'build' && businessRulesOf(text) === undefined) problems.push(`E_MISSING_FIELD ${order}: a draft of kind build has no section "${BUSINESS_RULES_HEADING}": list each rule with one example with numbers, or write the single item "- none"`);
       if (kind === 'build' && !hasReplaces) problems.push(`E_MISSING_FIELD ${order}: a draft of kind build does not say what it replaces: list the paths in "replaces: […]", or write "replaces: []" when it replaces nothing`);
-      if (risk === 'high') problems.push(`E_NO_ROLLBACK ${order}: a risk: high order needs a rollback plan listed in ${LOCK_REL}; drafts place only risk: low and medium`);
+      // ORD-0050 part 2 item 5: a high-risk draft comes with its rollback plan next to it, as it comes with its request.
+      if (risk === 'high') {
+        const rb = `${DRAFTS_REL}/${rollbackName(id)}`;
+        if (!names.includes(rollbackName(id))) problems.push(`E_NO_ROLLBACK ${order}: a risk: high draft needs its rollback plan next to it: write ${rb} (write {id} where the plan names the order); the tool copies it to .analucia/rollback/ and lists it in ${LOCK_REL} when the owner places the draft`);
+        else {
+          entry_risk = 'high';
+          rollbackFile = rb;
+          const want = `.analucia/rollback/${topic ? wouldBe : id}.md`;
+          const named = orderKey(text, 'rollback');
+          if (named !== want) problems.push(`E_NO_ROLLBACK ${order}: the key "rollback" must be ${want} (found ${JSON.stringify(named)}): for a draft by topic write "rollback: .analucia/rollback/{id}.md"`);
+        }
+      }
+      // ORD-0050 part 2 items 1, 3 and 4: the owner's recorded words, the reason of each dependency, one deliverable.
+      problems.push(...decisionProblems(events, { text: orderKey(text, 'decision'), topic: topic ? topicOf(id) : null, id, where: order }));
+      problems.push(...dependsWhyProblems(text, order));
+      problems.push(...oneDeliverableProblems(text, order));
     }
+    // ORD-0050 part 2 item 6: a numbered verify file with no order file next to it is a loose copy.
+    if (!topic && verify && !order) problems.push(`E_LOOSE_FILE ${verify}: a numbered verify file with no order file next to it (the loose copy of a draft): delete it; a draft is named by its topic`);
     if (!verify) problems.push(`E_FILE_MISSING an order needs its verify file: write ${DRAFTS_REL}/${id}.json ({"order": "${topic ? ID_PLACEHOLDER : id}", "checks": [{"name", "run", "expect_exit"}]})`);
     else {
       branches ??= readBranches(root);
@@ -184,6 +211,19 @@ export function listDrafts(root) {
     if (order && verify) {
       problems.push(...promiseProblems(readSub(order), readSub(verify), order));
       problems.push(...touchesDbProblems(readSub(order), readSub(verify), order));
+      // ORD-0051 part 1: the library lock on the checks and the order linter.
+      let parsed = null;
+      try { parsed = JSON.parse(readSub(verify)); } catch { /* reported above */ }
+      // The locks judge the orders written from this day on (like the other "since" rules): earlier drafts are history.
+      let created = '';
+      try { created = parseFrontMatter(readSub(order)).fields.get('created')?.value ?? ''; } catch { /* reported above */ }
+      // The bootstrap order that `aos init` writes itself is the tool's own text: it is not linted.
+      let bootstrap = false;
+      try { bootstrap = !topic && /-0001$/.test(id) && readFileSync(join(root, DRAFTS_REL, requestPath(id)), 'utf8').startsWith('- Bring the commits that already exist'); } catch { /* not the bootstrap order */ }
+      if (parsed && created >= LINT_SINCE && !bootstrap) {
+        for (const p of libraryProblems(parsed, { kind: kindOf(readSub(order)) })) problems.push(`E_NOT_LIBRARY_CHECK ${verify}: ${p}`);
+        problems.push(...lintOrder(readSub(order), parsed, { where: order, root }));
+      }
     }
     // ORD-0047 part 7 (OBS-202, OBS-203, OBS-209): the request file, the real base, what the draft assumes, no secret asked.
     if (order) {
@@ -213,7 +253,7 @@ export function listDrafts(root) {
     }
     const rules = order ? businessRulesOf(readSub(order)) ?? [] : [];
     const ok = problems.length === 0;
-    const entry = { id, order, verify, title, problems, warnings, rules, ok };
+    const entry = { id, order, verify, title, problems, warnings, rules, ok, risk: entry_risk, rollback: rollbackFile };
     if (topic) {
       entry.topic = topicOf(id);
       entry.numbered = false;
@@ -261,7 +301,7 @@ export function placeDrafts(root, { ids, now = new Date(), by = null } = {}) {
   for (const d of drafts.filter((x) => x.ok)) {
     // ORD-0047 part 9: the next free ID at this moment, the project code included; a draft named with a number keeps it.
     const pid = d.topic ? nextOrderId(root) : d.id;
-    const targets = { [`.analucia/orders/${pid}.md`]: d.order, [`.analucia/verify/${pid}.json`]: d.verify };
+    const targets = { [`.analucia/orders/${pid}.md`]: d.order, [`.analucia/verify/${pid}.json`]: d.verify, ...(d.rollback ? { [`.analucia/rollback/${pid}.md`]: d.rollback } : {}) };
     const before = existsSync(join(root, LOCK_REL)) ? readFileSync(join(root, LOCK_REL)) : null;
     try {
       const hashes = {};
@@ -300,20 +340,30 @@ export function placeDrafts(root, { ids, now = new Date(), by = null } = {}) {
       // ORD-0046 part 5: the dispatcher places only a draft whose decision is already recorded; it records none as the owner.
       appendEvent(root, { type: 'decision.recorded', actor: 'owner', subject: pid, payload: { text: text ?? `Placement of ${pid}: ${d.title || 'no title'}`, source: `.analucia/orders/${pid}.md`, orders: [pid], ...(rules.length ? { business_rules: rules } : {}) } }, { now });
     }
-    for (const from of [d.order, d.verify, `${DRAFTS_REL}/${requestPath(d.id)}`]) rmSync(join(root, from), { force: true });
+    for (const from of [d.order, d.verify, `${DRAFTS_REL}/${requestPath(d.id)}`, ...(d.rollback ? [d.rollback] : [])]) rmSync(join(root, from), { force: true });
+    if (d.topic) moveDraftPreflight(root, d.topic, pid);
     placed.push(pid);
   }
   if (placed.length) appendEvent(root, { type: 'operation.logged', actor: by === 'dispatcher' ? 'system' : 'owner', subject: null, payload: { operation: 'drafts_placed', orders: placed, ...(numbered.length ? { numbered } : {}), ...(by ? { by } : {}) } }, { now });
   return { placed, refused, numbered };
 }
 
-// The decision the director recorded for a draft by its topic (`aos decision record --draft <topic>`), whose text is
-// `text` when the draft carries a `decision:` line (any text when it does not), or null.
-export function draftDecision(events, topic, text) {
-  const hit = [...events].reverse().find((e) => e.type === 'operation.logged' && e.payload?.operation === 'draft.decision'
-    && e.payload.draft === topic && (!text || e.payload.text === text));
-  return hit ? { text: hit.payload.text, source: hit.payload.source } : null;
+// ORD-0050 part 2 item 6: the preflight evidence of a draft lives under .analucia/drafts/.preflight/<topic>/ and moves
+// to the order's evidence folder when the draft is placed (kept apart from the order's own preflight-NN files).
+export const draftPreflightDir = (topic) => `${DRAFTS_REL}/.preflight/${topic}`;
+function moveDraftPreflight(root, topic, pid) {
+  const from = join(root, draftPreflightDir(topic));
+  if (!existsSync(from)) return;
+  const to = join(root, '.analucia', 'evidence', pid);
+  mkdirSync(to, { recursive: true });
+  for (const f of readdirSync(from)) {
+    writeFileSync(join(to, f.replace(/^preflight-/, 'preflight-draft-')), readFileSync(join(from, f)));
+    rmSync(join(from, f), { force: true });
+  }
+  try { rmdirSync(from); } catch { /* not empty or already gone: it is left where it is */ }
 }
+
+export { draftDecision };
 
 // ---------- what aos init leaves for the director (plan items) ----------
 
@@ -358,6 +408,9 @@ export function bootstrapDraftPlan(root, { now = new Date(), code = projectCode(
     writeFileSync(join(draftsDir(root), `${id}.json`), own(template('bootstrap-verify.json')));
     // ORD-0047 part 7: every draft comes with the request it answers; the bootstrap order answers the one of `aos init`.
     writeFileSync(join(draftsDir(root), requestPath(id)), '- Bring the commits that already exist under an order and make the first one that is signed => the whole bootstrap order\n');
+    // ORD-0050 part 2: the draft comes with the owner's words recorded: his own `aos init` is the decision.
+    const text = orderKey(readFileSync(join(draftsDir(root), `${id}.md`), 'utf8'), 'decision');
+    if (text && existsSync(logPath(root))) appendEvent(root, { type: 'decision.recorded', actor: 'owner', subject: null, payload: { text, source: null, orders: [id] } }, { now });
   };
   return { item: 'bootstrap_draft', status: wanted ? 'created' : 'unchanged', apply };
 }

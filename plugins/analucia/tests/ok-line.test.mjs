@@ -67,7 +67,9 @@ test('on failure there is no OK line: the error and its next line close the outp
   const v = aos(root, ['validate']);
   assert.equal(v.status, 1);
   assert.doesNotMatch(v.stdout, /^OK: /m);
-  assert.match(v.stdout.trimEnd().split('\n').at(-1), /^ {2}next \(director\): /);
+  const tail = v.stdout.trimEnd().split('\n');
+  assert.match(tail.at(-2), /^ {2}next \(director\): /);
+  assert.match(tail.at(-1), /^ {2}papercut: /); // ORD-0051 part 6 item 5: the papercut command closes every refusal
   writeFileSync(logPath(root), 'not json\n');
   const l = aos(root, ['verify-log']);
   assert.equal(l.status, 1);

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { aosCommand } from './cli.mjs';
 import { draftDecision, listDrafts, orderKey, placeDrafts } from './drafts.mjs';
+import { decisionMatches } from './orders-from-decisions.mjs';
 import { findRoot, openRuns } from './guards.mjs';
 import { handoffRel } from './handoff.mjs';
 import { verify } from './lifecycle.mjs';
@@ -16,6 +17,7 @@ import { logPath, readLog, verifyChain } from './log.mjs';
 import { nextStep } from './next.mjs';
 import { RuleError, replay } from './state.mjs';
 import { parseFrontMatter } from './validate.mjs';
+import { quotaState, quotaWarning } from './weekly-quota.mjs';
 
 // ---------- the routing rule (one place, with tests) ----------
 export const MODELS = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', haiku: 'claude-haiku-5-5' };
@@ -51,10 +53,7 @@ const draftRisk = (root, d) => {
 };
 // A decision.recorded of the project's people (the owner's decision, recorded by the director) whose text equals the
 // `decision:` line of the draft, for that order ID. An executor's or a system's event never counts.
-export function decisionMatches(events, id, text) {
-  return Boolean(text) && events.some((e) => e.type === 'decision.recorded' && (e.actor === 'owner' || e.actor === 'director')
-    && (e.subject === id || (Array.isArray(e.payload?.orders) && e.payload.orders.includes(id))) && e.payload?.text === text);
-}
+export { decisionMatches };
 export function placeableDrafts(root, events) {
   return listDrafts(root).filter((d) => {
     if (!d.ok || !['low', 'medium'].includes(draftRisk(root, d))) return false;
@@ -92,6 +91,7 @@ export function briefFor(root, step) {
   const id = orderIdOf(step.vars);
   const aos = aosCommand();
   const first = ACT[step.key].first({ ...step.vars, id });
+  const quota = quotaWarning(quotaState(root));
   return [
     `You are the executor of this project (rules: AGENTS.md). Work only on ${id}, by its ID. One run, one outcome.`,
     `1. Read .analucia/orders/${id}.md, its amendments (.analucia/amendments/), .analucia/verify/${id}.json and .analucia/evidence/${id}/report.md${step.key === 'next.take_run' ? `, and ${handoffRel(id)}` : ''}.`,
@@ -99,9 +99,15 @@ export function briefFor(root, step) {
     `3. Do the work; commit and push at the end of each part; every code commit ends with the trailer line "Analucia-Order: ${id}".`,
     `4. Write .analucia/evidence/${id}/report.md, run "${aos} report check ${id}", then "${aos} run finish ${id} --outcome <outcome> --evidence .analucia/evidence/${id}/report.md".`,
     `5. After "run finish", if "${aos} dispatch --brief" names a next run, propose that session through the application's new-session card (its name, model and brief); the owner clicks it. Never start a run yourself.`,
+    ...(quota ? [quota] : []),
     'Never run aos verify, aos close or aos sign; never edit director files; never skip a permission. A denied command is not worked around: finish blocked or needs_decision.',
   ].join('\n');
 }
+
+// ORD-0051 part 6 item 1: a review-and-fix cycle is a delivered or verified order sent back (a give-back, a correction
+// at FIRMAR or an amendment after delivery): `reopens` of the derived state, counted from the log.
+export const CYCLE_CAP = 3;
+export const cyclesOf = (order) => order?.reopens ?? 0;
 
 // ---------- what to do next ----------
 // { action, ... } without changing anything. action: halt | broken_log | verify | place | session | wait | idle | owner.
@@ -119,6 +125,8 @@ export function planNext(root, { session = null } = {}) {
   if (step.who === 'owner') return { action: 'owner', step };
   if (step.who !== 'executor' || !ACT[step.key] && step.key !== 'next.open_run') return { action: 'idle', step };
   if (step.key === 'next.open_run') {
+    // ORD-0050 part 7 item 5 (OBS-242): a run that waits for the owner's step is never proposed again.
+    if (orders[orderIdOf(step.vars)]?.waiting) return { action: 'wait', step, why: 'owner_step' };
     // An open run is taken only when its session ended; otherwise another session works on it and nothing is proposed.
     const open = openRuns(events)[0];
     const ended = open?.session && events.some((e) => e.type === 'session.end' && e.payload?.session === open.session);
@@ -127,8 +135,13 @@ export function planNext(root, { session = null } = {}) {
   }
   // A dependency that is not done blocks the start.
   const id = orderIdOf(step.vars);
+  // ORD-0051 part 6 item 1 (OBS-183): after CYCLE_CAP review-and-fix cycles on one order no further run is proposed.
+  if (cyclesOf(orders[id]) >= CYCLE_CAP) return { action: 'cap', step, cycles: cyclesOf(orders[id]) };
   const open = dependsOf(root, id).filter((d) => orders[d] && !['closed', 'rejected', 'superseded', 'cancelled'].includes(orders[d].state));
   if (open.length) return { action: 'wait', step, why: 'dependency', deps: open };
+  // ORD-0050 part 3 (OBS-216): no run is proposed that would start above 100% of the week's token budget.
+  const quota = quotaState(root);
+  if (quota.configured && !quota.missing && quota.level === 'over') return { action: 'quota', step, quota };
   return { action: 'session', step };
 }
 
@@ -139,6 +152,25 @@ export function proposalFor(root, plan) {
   const route = routeFor({ role: 'executor', kind: orderKind(root, id) });
   const run = Number(plan.step.vars.run) || readLog(root).events.filter((e) => e.type === 'run.started' && e.subject === id).length + 1;
   return { name: `${id} run ${run}`, ...route, order: id, run, take: plan.take === true, brief: briefFor(root, plan.step) };
+}
+
+// ORD-0055 part 1 item 5 (OBS-255, one channel per decision): the card of run 1 of a draft that the owner still has to
+// place (a high-risk draft, or one with no recorded decision). The director proposes it in the same answer in which he
+// tells the owner to open FIRMAR, so after PLACE nothing is typed in any session: the card waits for the owner's click.
+// The brief names the ID the draft would get now; `aos run start` refuses while the order is not placed and queued, so
+// a click before PLACE, or a number that changed, starts nothing. Null when the draft is not ready.
+export function draftProposal(root, topic) {
+  const want = String(topic ?? '').replace(/^draft-/, '');
+  const d = listDrafts(root).find((x) => x.ok && x.topic === want && x.would_get);
+  if (!d) return null;
+  const id = d.would_get;
+  let kind = null;
+  try { kind = parseFrontMatter(readFileSync(join(root, d.order), 'utf8')).fields.get('kind')?.value ?? null; } catch { /* the default route */ }
+  const brief = [
+    briefFor(root, { key: 'next.queued', vars: { id } }),
+    `${id} is still a draft when this card is proposed: if "run start ${id}" refuses because the order is not placed or not queued, the owner has not typed PLACE in FIRMAR yet (or the draft got another number). Say so in one line and stop.`,
+  ].join('\n');
+  return { name: `${id} run 1`, ...routeFor({ role: 'executor', kind }), order: id, run: 1, take: false, draft: d.id, brief };
 }
 
 // ---------- the loop ----------

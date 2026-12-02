@@ -17,6 +17,7 @@ const read = (rel) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.met
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env };
 delete env.CLAUDE_PROJECT_DIR;
+delete env.CLAUDE_CODE_SESSION_ID; // the session of the machine that runs the tests is not the session of the run
 const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
 const order = (root) => replay(readLog(root).events).orders['ORD-0001'];
 

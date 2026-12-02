@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { prefixProblem } from './ids.mjs';
+import { LINT_SINCE, kindOf, libraryProblems, lintOrder } from './order-linter.mjs';
 import { enums, ASK_ID_RE, ISO_TS_RE, ORDER_ID_RE, RECORD_ID_RE, SHA256_RE, TYPE_WORDS, ULID_RE } from './enums.mjs';
 import { grepAsciiSeverity, movingRefSeverity, projectRoot, readBranches, scanMovingRefs } from './verify-refs.mjs';
 
@@ -30,6 +31,7 @@ export const ORDER_KEYS = [
   'continues', // AMD-0015 §2: free text naming the earlier record of the project the order continues
   'replaces', // ORD-0042 part 7: inline list of paths of the project the work of the order replaces
   'decision', // ORD-0042 part 6: one line of free text, the owner's decision the order carries out
+  'depends_why', // ORD-0050 part 2: one line of free text, why the order cannot start before its depends_on
   'promises', // ORD-0047 part 1: inline list of what the owner will see on the published site
   'screens', // ORD-0047 part 2: inline list of "<address>|<button>|<button>" of the screens the order adds or changes
   'touches_db', // ORD-0047 part 5: true when the order runs a script that touches a database
@@ -142,6 +144,8 @@ export function validateOrderText(text, fileName, { pinned = false } = {}) {
   if (touchesDb && !['true', 'false'].includes(touchesDb.value)) errors.push(err(touchesDb.line, 'E_FIELD_TYPE', '"touches_db" must be true or false'));
   const baseKey = get('base');
   if (baseKey && !(typeof baseKey.value === 'string' && /^[0-9a-f]{7,40}$/.test(baseKey.value))) errors.push(err(baseKey.line, 'E_FIELD_TYPE', '"base" must be a commit SHA (7 to 40 hex characters)'));
+  const dwhy = get('depends_why');
+  if (dwhy && (Array.isArray(dwhy.value) || !isNonEmptyString(dwhy.value))) errors.push(err(dwhy.line, 'E_FIELD_TYPE', '"depends_why" must be one line of text: why this order cannot start before the orders in depends_on'));
   const decision = get('decision');
   if (decision && (Array.isArray(decision.value) || !isNonEmptyString(decision.value))) errors.push(err(decision.line, 'E_FIELD_TYPE', '"decision" must be one line of text: the decision of the owner this order carries out'));
   const continues = get('continues');
@@ -276,7 +280,7 @@ export const askBody = (text) => {
 
 // ---------- project.json ----------
 
-const PROJECT_KEYS = ['project_code', 'push_accounts', 'wip_limit', 'budget', 'reversible', 'deploy', 'protected_branches', 'ownership_boundaries', 'locale', 'github_owner', 'budget_monthly_usd', 'budget_currency', 'timezone', 'hosting', 'hosting_where', 'owner_data', 'release_denylist', 'tests'];
+const PROJECT_KEYS = ['project_code', 'push_accounts', 'wip_limit', 'budget', 'reversible', 'deploy', 'protected_branches', 'ownership_boundaries', 'locale', 'github_owner', 'budget_monthly_usd', 'budget_currency', 'timezone', 'hosting', 'hosting_where', 'owner_data', 'release_denylist', 'tests', 'weekly_token_budget', 'week_starts', 'handover_at'];
 const HOSTING_CHOICES = ['managed', 'own-server', 'already', 'later']; // AMD-0006
 
 function lineOfKey(text, key) {
@@ -342,6 +346,14 @@ export function validateProjectText(text) {
   if ('release_denylist' in p && !isNonEmptyString(p.release_denylist)) errors.push(err(at('release_denylist'), 'E_FIELD_TYPE', '"release_denylist" must be a non-empty string (the path of the list of forbidden names)'));
   if ('budget_monthly_usd' in p &&!(typeof p.budget_monthly_usd === 'number' && Number.isFinite(p.budget_monthly_usd) && p.budget_monthly_usd >= 0)) {
     errors.push(err(at('budget_monthly_usd'), 'E_FIELD_TYPE', '"budget_monthly_usd" must be a number >= 0'));
+  }
+  // ORD-0050 part 3 (OBS-216) and part 7 (OBS-232): the weekly token budget, when the week starts, the handover threshold.
+  if ('weekly_token_budget' in p && !(typeof p.weekly_token_budget === 'number' && Number.isFinite(p.weekly_token_budget) && p.weekly_token_budget > 0)) {
+    errors.push(err(at('weekly_token_budget'), 'E_FIELD_TYPE', '"weekly_token_budget" must be a number > 0 (tokens per week)'));
+  }
+  if ('week_starts' in p && !isNonEmptyString(p.week_starts)) errors.push(err(at('week_starts'), 'E_FIELD_TYPE', '"week_starts" must be a non-empty string: a day ("monday"), a day and a time ("monday 09:00"), or the date a week starts ("2026-11-23")'));
+  if ('handover_at' in p && !(typeof p.handover_at === 'number' && Number.isFinite(p.handover_at) && p.handover_at > 0 && p.handover_at < 100)) {
+    errors.push(err(at('handover_at'), 'E_FIELD_TYPE', '"handover_at" must be a number between 0 and 100 (a percentage of the context)'));
   }
   // ORD-0012: the IANA time zone every timestamp is written in (for example America/Lima).
   if ('timezone' in p) {
@@ -769,6 +781,22 @@ export function validateTree(root) {
   if (existsSync(verifyDir)) {
     const branches = readBranches(root); // read once per validate
     for (const f of readdirSync(verifyDir).filter((f) => f.endsWith('.json')).sort()) out.push(...validateFile(join(verifyDir, f), rel(join(verifyDir, f)), { events, branches }));
+  }
+  // ORD-0051 part 1 item 2: the library lock on the checks and the order linter also hold for an order that is placed
+  // (its files and its lock are there) and not yet admitted (no transition to queued in the log). Orders written before
+  // LINT_SINCE, and admitted ones, are history and are not judged again.
+  const admitted = new Set(events.filter((e) => e?.type === 'order.state_changed' && e.payload?.to === 'queued').map((e) => e.subject));
+  for (const id of events.filter((e) => e?.type === 'record.created' && /^(?:[A-Z]{2,5}-)?ORD-\d+$/.test(String(e.subject))).map((e) => e.subject)) {
+    if (admitted.has(id)) continue;
+    const orderFile = join(ordersDir, `${id}.md`);
+    const verifyFile = join(verifyDir, `${id}.json`);
+    if (!existsSync(orderFile) || !existsSync(verifyFile)) continue;
+    let text; let parsed; let created = '';
+    try { text = readFileSync(orderFile, 'utf8'); parsed = JSON.parse(readFileSync(verifyFile, 'utf8')); created = parseFrontMatter(text).fields.get('created')?.value ?? ''; } catch { continue; }
+    if (created < LINT_SINCE) continue;
+    for (const p of [...libraryProblems(parsed, { kind: kindOf(text) }).map((x) => `E_NOT_LIBRARY_CHECK ${x}`), ...lintOrder(text, parsed, { where: rel(orderFile), root })]) {
+      out.push({ file: toPosix(rel(verifyFile)), ...err(1, p.split(' ')[0], p.slice(p.indexOf(' ') + 1)) });
+    }
   }
   // ORD-0041 part 1: a record file carries the old prefix (an existing record, or a project without a code) or the
   // code of this project. A record that is already in the log is valid for ever, whatever its prefix.

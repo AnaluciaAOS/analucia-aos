@@ -3,6 +3,8 @@
 // Claude Code session_id, the order whose run is open at that moment (or null) and the provider name the plugin
 // already records in `agent.tool`. The order lifecycle is not touched: sessions are only read back by derive.
 import { appendEvent, readLog } from './log.mjs';
+import { sessionName } from './session-names.mjs';
+import { replay } from './state.mjs';
 
 export const PROVIDER = 'claude-code';
 
@@ -57,6 +59,26 @@ export function sessionsView(events) {
   }).sort((a, b) => Date.parse(a.started) - Date.parse(b.started) || (a.session < b.session ? -1 : 1));
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// ORD-0050 part 7 item 4 (OBS-234): the sessions whose order is closed, and the ones that started more than a day ago and
+// never ended, each with its name and date. The plugin archives nothing itself.
+export function staleSessions(root, events, { now = new Date() } = {}) {
+  const orders = replay(events).orders;
+  const out = [];
+  for (const s of sessionsView(events)) {
+    const closed = s.order && orders[s.order]?.state === 'closed';
+    const old = s.status === 'interrupted' && now.getTime() - Date.parse(s.started) > DAY_MS;
+    if (closed || old) out.push({ session: s.session, name: sessionName(root, s.session, events), started: s.started, why: closed ? `the order ${s.order} is closed` : 'started more than a day ago and never ended' });
+  }
+  return out;
+}
+
+export function staleLines(stale) {
+  if (!stale.length) return [];
+  return [`puedes archivarlas (${stale.length} sesión(es)):`, ...stale.map((s) => `  - ${s.name} — ${s.started.slice(0, 10)} — ${s.why} (${s.session})`)];
+}
+
 // The resume.md lines: sessions per order, then what needs attention.
 export function sessionLines(sessions) {
   if (!sessions.length) return [];
@@ -70,9 +92,9 @@ export function sessionLines(sessions) {
     perOrder.set(k, v);
   }
   for (const [k, v] of [...perOrder.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) out.push(`- ${k}: ${v.n} session(s)${v.interrupted ? `, ${v.interrupted} interrupted` : ''}`);
-  for (const s of sessions.filter((x) => x.status === 'interrupted')) {
-    out.push(`- interrupted: session ${s.session} (${s.order ?? 'no order'}) started ${s.started}, never ended. Resume it: ${s.resume}`);
-  }
+  // ORD-0050 part 7 item 4: the count in one line; the list of what may be archived is `aos sessions --stale`.
+  const interrupted = sessions.filter((x) => x.status === 'interrupted').length;
+  if (interrupted) out.push(`- ${interrupted} interrupted session(s): "aos sessions --stale" lists the ones you can archive`);
   for (const s of sessions.filter((x) => x.status === 'ended' && x.run_open)) {
     out.push(`- run still open: session ${s.session} ended ${s.ended} (${s.reason}) while the run of ${s.order} was open. Resume it: ${s.resume}, or record the outcome with aos run finish ${s.order}`);
   }

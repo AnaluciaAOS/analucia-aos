@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { enums } from '../lib/enums.mjs';
 import { hashLF } from '../lib/lock.mjs';
@@ -16,12 +17,13 @@ import { sign } from '../lib/sign.mjs';
 import { replay } from '../lib/state.mjs';
 import { CHAIN_LINKS, chainOf, metricOf } from '../lib/status.mjs';
 import { validateEvent, validateOrderText } from '../lib/validate.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const baseEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 delete baseEnv.CLAUDE_PROJECT_DIR;
 delete baseEnv.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
+const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
 const ORDER = (id, extra = []) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-16', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', ...extra, '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const VERIFY = (id) => `${JSON.stringify({ order: id, checks: [{ name: 'c', run: 'exit 0', expect_exit: 0 }] })}\n`;
 const at = (hhmm) => new Date(`2026-11-16T${hhmm}:00-05:00`);
@@ -113,11 +115,12 @@ test('the metric: minutes from the decision to the first run, and the owner step
   // The owner's step: he places a draft that carries its decision. One step, recorded by the placement itself.
   writeFileSync(join(root, '.analucia', 'drafts', 'SHOP-0001.md'), ORDER('SHOP-0001', ['decision: Sell the summer stock at cost']));
   writeFileSync(join(root, '.analucia', 'drafts', 'SHOP-0001.request.md'), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', 'SHOP-0001.json'), VERIFY('SHOP-0001'));
+  autoDecide(root, at('10:00'));
   assert.deepEqual(validateOrderText(ORDER('SHOP-0001', ['decision: Sell the summer stock at cost']), 'SHOP-0001.md', { pinned: true }), []);
   assert.ok(validateOrderText(ORDER('SHOP-0001', ['decision: [a, b]']), 'SHOP-0001.md', { pinned: true }).length, 'one line of text');
   const placed = await sign(root, { isTTY: true, push: false, out: () => {}, ask: async () => 'PLACE', now: at('10:00') });
   assert.deepEqual(placed.placed, ['SHOP-0001']);
-  const decision = readLog(root).events.find((e) => e.type === 'decision.recorded');
+  const decision = readLog(root).events.find((e) => e.type === 'decision.recorded' && e.actor === 'owner');
   assert.deepEqual([decision.actor, decision.subject, decision.payload.text, decision.payload.orders], ['owner', 'SHOP-0001', 'Sell the summer stock at cost', ['SHOP-0001']]);
   assert.deepEqual(metricOf(readLog(root).events, 'SHOP-0001'), { decision: decision.ts, first_run: null, minutes: null, owner_steps: 1 });
   appendEvent(root, { type: 'order.state_changed', actor: 'executor', subject: 'SHOP-0001', payload: { from: 'queued', to: 'active' } }, { now: at('10:25') });
@@ -163,7 +166,7 @@ test('aos status: one line per order that is not closed, with its stage, who hol
   assert.equal(waits, 'Waiting — owner 0 · director 1: decide SHOP-0001 · executor 1: finish SHOP-0002');
   assert.equal(lines.length, 4);
   assert.match(lines[0], /^SHOP-0001 — blocked .* — held by director — the price rule is not confirmed — since \d{4}-\d{2}-\d{2}T/); // the pause is written at the time of the test, whatever the day (ORD-0043)
-  assert.match(lines[1], /^SHOP-0002 — .* — held by executor \(EJECUTOR SHOP, session session-A\) — .* — since /);
+  assert.match(lines[1], /^SHOP-0002 — .* — held by executor \(SHOP-0002 run 1, session session-A\) — .* — since /);
   assert.match(lines[2], /^SHOP-0003 — .* — held by executor — /);
   assert.equal(lines[3], 'OK: 3 order(s) not closed');
   // The detail of one: the same facts, the single next step (the line of aos next), and the closing line.

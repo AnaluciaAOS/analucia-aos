@@ -227,6 +227,8 @@ footer .wrap { border-top: 1px solid var(--line); padding-top: 14px; display: fl
 .loopd .step { fill: #eeedfe; stroke: #534ab7; }
 .loopd .touch { fill: #faece7; stroke: #993c1d; }
 .loopd .obs { fill: #e1f5ee; stroke: #0f6e56; }
+.loopd .orch { fill: none; stroke: #534ab7; stroke-width: 1.5; }
+.loopd .metrics { fill: #e6eef7; stroke: #2f5d8a; }
 .loopd .soon { fill: none; stroke: #6b6a65; stroke-width: 1.2; stroke-dasharray: 5 4; }
 .loopd .ln { fill: none; stroke: #4a554f; stroke-width: 1.5; marker-end: url(#arr); }
 .loopd .ar { fill: none; stroke: #4a554f; stroke-width: 1.5; }
