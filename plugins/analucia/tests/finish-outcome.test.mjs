@@ -15,12 +15,13 @@ import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { workLine } from '../lib/lifecycle.mjs';
 import { sign } from '../lib/sign.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const baseEnv = { ...process.env };
 delete baseEnv.CLAUDE_PROJECT_DIR;
 delete baseEnv.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env: baseEnv });
+const aos = (root, args) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env: baseEnv });
 const REPORT = '.analucia/evidence/report.md';
 const report = (work, outcome) => ['# r', '', '## Evidencia', '', 'x', '', ...(work ? [`Work: ${work}`] : []), `OUTCOME: ${outcome}`, ''].join('\n');
 
@@ -104,13 +105,15 @@ test('aos sign explains the way out of a blocked order and offers nothing to clo
   const line = lines.filter((l) => /ORD-0001/.test(l) && /blocked/.test(l));
   assert.equal(line.length, 1, lines.join('\n'));
   assert.match(line[0], /no access to the server/);
-  assert.match(line[0], /resume-order ORD-0001 --reason "<[^>]+>"/);
+  // ORD-0055 part 1 item 4: FIRMAR is the owner's window; it hands him no command (the executor's `aos next` carries it).
+  assert.doesNotMatch(line[0], /resume-order|aos\.mjs/);
+  assert.match(line[0], /executor takes it out by itself/);
   assert.equal(state(root), 'blocked');
 });
 
-test('the rules block says it: only the review of the owner missing is done; blocked is for what prevents the work', () => {
-  const line = blockTemplate().split('\n').find((l) => /only the owner's review is missing/.test(l));
-  assert.ok(line);
-  assert.match(line, /`done`/);
-  assert.match(line, /`blocked` is for something that prevents the work/);
+test('the rule left the block (ORD-0055 part 2, replayed by OBS-166) and stays explained in RULES-DETAIL', () => {
+  assert.ok(!blockTemplate().split('\n').some((l) => /only the owner's review is missing/.test(l)), 'the lock E_WORK_COMPLETE says it now');
+  const detail = readFileSync(new URL('../docs/RULES-DETAIL.md', import.meta.url), 'utf8');
+  assert.match(detail, /only the owner's review is missing, the outcome is `done`/);
+  assert.match(detail, /`blocked` is for something that prevents the work/);
 });

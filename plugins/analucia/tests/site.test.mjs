@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SITE = fileURLToPath(new URL('../../../site/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -36,7 +36,7 @@ const FORBIDDEN = [
 
 test('one scrolling page with the seven views in order and the five navigation anchors (ORD-0032: the pricing view)', () => {
   const html = read('index.html');
-  assert.deepEqual([...html.matchAll(/<section class="view[^"]*" id="([^"]+)"/g)].map((m) => m[1]), ['top', 'how', 'loop', 'see', 'next', 'start', 'pricing']); // ORD-0044 part 6: "coming next" sits before Get started
+  assert.deepEqual([...html.matchAll(/<section class="view[^"]*" id="([^"]+)"/g)].map((m) => m[1]), ['top', 'how', 'loop', 'see', 'orchestrator', 'start', 'pricing']); // ORD-0044 part 6: "coming next" sits before Get started
   const nav = /<nav aria-label="Sections">([\s\S]*?)<\/nav>/.exec(html)[1];
   assert.deepEqual([...nav.matchAll(/<a href="#([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], m[2]]), [['how', 'How it works'], ['see', 'What you see'], ['start', 'Get started'], ['pricing', 'Pricing'], ['talk', 'Talk to us']]);
   for (const t of ['Hand the work to AI.', 'Keep the decisions.', 'Three roles.', 'One of them is you.', 'Six steps.', 'Every one leaves a trace.', 'One screen to decide.', 'Plain words.', 'Four steps.', 'Then your first hour.', 'Rule of the loop:', 'Tamper-evident log.', 'Honest limits']) {
@@ -163,7 +163,9 @@ test('privacy page, robots.txt and .htaccess as ORD-0025 asks', () => {
   assert.match(h, /^Options -Indexes$/m);
   assert.match(h, /Header always set X-Content-Type-Options "nosniff"/);
   assert.match(h, /Header always set Referrer-Policy "strict-origin-when-cross-origin"/);
-  assert.doesNotMatch(h, /^\s*Rewrite/m, 'the HTTPS redirect stays in docs/SITE-DEPLOY.md until the certificate shows');
+  assert.match(h, /^RewriteEngine On$/m, 'ORD-0049: http goes to https');
+  assert.match(h, /^RewriteCond %\{HTTPS\} !=on$/m);
+  assert.ok(h.includes('RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]'));
   const deploy = readFileSync(join(ROOT, 'docs', 'SITE-DEPLOY.md'), 'utf8');
   assert.match(deploy, /RewriteCond %\{HTTPS\} !=on/);
   assert.match(deploy, /analuciaaos\.com/);
@@ -232,7 +234,7 @@ test('G: "Before you start" comes before the install steps, with the checks, the
 
 // ORD-0044 part 6 (AMD-0022): the diagram of 0.7.0 replaces the six-step flow (ORD-0026): the owner's two touches, the
 // observations that become rules, the orchestrator and the metrics as "coming next"; no model is named; no actor filter.
-test('H (ORD-0044): the loop diagram is inline SVG with id loop-diagram, four steps, two touches, observations, two coming-next boxes, a legend and no model name', () => {
+test('H (ORD-0044): the loop diagram is inline SVG with id loop-diagram, four steps, two touches, observations, one not-yet box, a legend and no model name', () => {
   for (const [p] of LANGS) {
     const html = read(p);
     const svg = /<svg class="loopd" id="loop-diagram"[\s\S]*?<\/svg>/.exec(html)?.[0];
@@ -243,7 +245,10 @@ test('H (ORD-0044): the loop diagram is inline SVG with id loop-diagram, four st
     assert.equal((svg.match(/class="b touch"/g) ?? []).length, 1, `${p}: the signature`);
     assert.equal((svg.match(/class="s tt"/g) ?? []).length, 2, `${p}: the owner's two touches`);
     assert.equal((svg.match(/class="b obs"/g) ?? []).length, 1, `${p}: observations`);
-    assert.equal((svg.match(/class="b soon"/g) ?? []).length, 2, `${p}: orchestrator and metrics, coming next`);
+    assert.equal((svg.match(/class="b soon"/g) ?? []).length, 1, `${p}: only the cost in money is not available yet (AMD-0033)`);
+    assert.match(svg, /<rect class="b soon" data-feature="cost" data-status="not-yet"/, `${p}: and it is the cost box`);
+    assert.match(svg, /<rect class="b orch" data-feature="orchestrator" data-status="available"/, `${p}: the orchestrator box is available`);
+    assert.match(svg, /<rect class="b metrics" data-feature="metrics" data-status="available"/, `${p}: the metrics box is available`);
     assert.match(svg, /CLOSE/); assert.match(svg, /MERGE/);
     assert.equal((html.match(/<i class="sw /g) ?? []).length, 2, `${p}: legend: your touch, coming next`);
     assert.doesNotMatch(html, /data-filter|flow-info|flow-list/, `${p}: the old actor filter is gone`);
@@ -251,14 +256,63 @@ test('H (ORD-0044): the loop diagram is inline SVG with id loop-diagram, four st
   }
 });
 
-test('ORD-0044 part 6: "coming next" is marked not available, has no date, and the 0.7.0 facts are on every page', () => {
+test('ORD-0049 part 4: the orchestrator is an available section with what it does not do yet, and the 0.7.0 facts are on every page', () => {
   for (const [p] of LANGS) {
     const html = read(p);
-    const sec = /<section class="view" id="next" data-status="not-available"[\s\S]*?<\/section>/.exec(html)?.[0];
-    assert.ok(sec && sec.includes('id="h-next"'), `${p}: the section`);
-    assert.doesNotMatch(prose(sec), /\d/, `${p}: no date and no figure in the coming-next section`);
+    assert.doesNotMatch(html, /data-status="not-available"|id="h-next"/, `${p}: the coming-next section is gone`);
+    const sec = /<section class="view" id="orchestrator" data-feature="orchestrator" data-status="available"[\s\S]*?<\/section>/.exec(html)?.[0];
+    assert.ok(sec && sec.includes('id="h-orchestrator"'), `${p}: the section`);
+    assert.ok(sec.includes('data-not-yet'), `${p}: what it does not do yet`);
+    assert.ok(sec.includes('FIRMAR') && sec.includes('ESTADO'), `${p}: FIRMAR and ESTADO`);
+    assert.equal((sec.match(/<li class="card"/g) ?? []).length, 8, `${p}: six things it does, two it does not`);
+    assert.doesNotMatch(prose(sec), /\d|[$€£]/, `${p}: no price, no date and no figure in the section`);
+    assert.doesNotMatch(html, /viewBox="0 0 680 400"/, `${p}: the loop diagram has no empty band`);
     for (const w of ['MERGE', 'PLACE', 'CLOSE', 'FIRMAR', 'INICIAR', 'DETENER', 'REANUDAR', 'IMPORTAR', 'REPARAR', 'ACTUALIZAR', 'STOP', 'ALTO', 'PARA']) assert.ok(html.includes(w), `${p}: ${w}`);
-    assert.equal((html.match(/<li class="card"><p><strong>(INICIAR|FIRMAR|DETENER|REANUDAR|IMPORTAR|REPARAR|ACTUALIZAR)<\/strong>/g) ?? []).length, 7, `${p}: the seven launchers, one line each`);
+    assert.equal((html.match(/<li class="card"><p><strong>(INICIAR|FIRMAR|DETENER|REANUDAR|IMPORTAR|REPARAR|ACTUALIZAR|ESTADO|PERMISOS)<\/strong>/g) ?? []).length, 9, `${p}: the nine launchers, one line each`);
+  }
+});
+
+// AMD-0033: a feature cannot be both available and coming next, on one page; the launcher cards are the plugin's list.
+const NOT_AVAILABLE_WORDS = { // the words for "coming next" / "not yet" of each page's language
+  '': /coming next|not available yet|not yet/i,
+  es: /próxim[oa]|vienen? después|aún no/i,
+  pt: /em breve|vêm? depois|ainda não( é| está| disponível)/i,
+  hi: /आगे|अभी (उपलब्ध )?नहीं/,
+};
+test('AMD-0033: a feature is never both available and coming next; orchestrator and metrics are available, cost and auto-runs are not yet', () => {
+  for (const [p] of LANGS) {
+    const html = read(p);
+    const lang = p.includes('/') ? p.split('/')[0] : '';
+    const words = NOT_AVAILABLE_WORDS[lang];
+    const found = [...html.matchAll(/<(rect|section|li)\b[^>]*?data-feature="([\w-]+)"[^>]*?data-status="([\w-]+)"[^>]*>/g)].map((m) => ({ tag: m[1], feature: m[2], status: m[3], at: m.index + m[0].length, whole: m[0] }));
+    const status = new Map();
+    for (const f of found) {
+      assert.ok(!status.has(f.feature) || status.get(f.feature) === f.status, `${p}: ${f.feature} has two different statuses`);
+      status.set(f.feature, f.status);
+      let text = '';
+      if (f.status === 'available') {
+        if (f.tag === 'rect') text = /^(\s*<text[^>]*>[^<]*<\/text>)+/.exec(html.slice(f.at))?.[0] ?? ''; // the lines that belong to the box: up to the next shape
+        else if (f.tag === 'li') text = /^[\s\S]*?<\/li>/.exec(html.slice(f.at))[0];
+        else text = /^[\s\S]*?(?=<h3 class="sub">|<\/section>)/.exec(html.slice(f.at))[0]; // the section, before its "does not do yet" list
+        if (f.tag === 'rect' && f.feature === 'orchestrator') text += html.slice(f.at).match(/^[\s\S]*?(?=<rect)/)[0];
+        assert.doesNotMatch(prose(text), words, `${p}: ${f.feature} is available and says coming next`);
+      }
+    }
+    assert.equal(status.get('orchestrator'), 'available', `${p}: orchestrator`);
+    assert.equal(status.get('metrics'), 'available', `${p}: metrics`);
+    assert.equal(status.get('cost'), 'not-yet', `${p}: cost`);
+    assert.equal(status.get('auto-runs'), 'not-yet', `${p}: auto-runs`);
+    assert.doesNotMatch(prose(html.match(/<desc id="loop-svg-d">[^<]+<\/desc>/)[0]), /coming next|próximo|vem depois|vêm depois|viene después|vienen después|आगे आने|आगे आएँगे/i, `${p}: the diagram description`);
+  }
+});
+
+test('AMD-0033: the launcher cards of every page are the launchers the plugin installs (LAUNCHER_NAMES), no more, no fewer', async () => {
+  const { LAUNCHER_NAMES } = await import(pathToFileURL(join(ROOT, 'plugins', 'analucia', 'lib', 'launchers.mjs')).href);
+  for (const [p] of LANGS) {
+    const html = read(p);
+    const list = /<ul class="cards small launch"[\s\S]*?<\/ul>/.exec(html)?.[0] ?? '';
+    const names = [...list.matchAll(/<li class="card"><p><strong>([^<]+)<\/strong>/g)].map((m) => m[1]);
+    assert.deepEqual([...names].sort(), [...LAUNCHER_NAMES].sort(), `${p}: the launcher cards`);
   }
 });
 

@@ -1,8 +1,11 @@
-# No folder listings, and two safe headers (ORD-0025). The HTTPS redirect is in docs/SITE-DEPLOY.md:
-# enable it only after the certificate shows.
+# No folder listings, two safe headers (ORD-0025), and http goes to https (ORD-0049; the certificate is valid).
 Options -Indexes
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
 </IfModule>
+
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]

@@ -63,6 +63,7 @@ function bring(root, id, target) {
 const LEGAL = new Set([
   'draft>ready', 'ready>queued', 'queued>active', 'active>delivered', 'delivered>verified', 'verified>closed',
   'active>paused', 'active>blocked', 'paused>active', 'blocked>active', 'delivered>active',
+  'verified>active', // ORD-0051 part 5: an amendment or a give-back of a verified order sends it back
   'active>queued', // SPEC-0002 §3: budget_exhausted / failed return the order to queued
   ...['draft', 'ready', 'queued', 'active', 'paused', 'blocked'].flatMap((s) => [`${s}>rejected`, `${s}>superseded`, `${s}>cancelled`]),
 ]);

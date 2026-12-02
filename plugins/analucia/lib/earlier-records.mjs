@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { topicDraftId } from './ids.mjs';
 
 // The one list of folder names that hold earlier records (compared without case).
 export const EARLIER_FOLDER_NAMES = [
@@ -71,7 +72,10 @@ export const trackedFiles = (root) => git(root, ['ls-files', '-z']).stdout.split
 function orderTexts(root, id) {
   const texts = [];
   const order = join(root, '.analucia', 'orders', `${id}.md`);
+  const asId = topicDraftId(root, id);
+  const draft = join(root, '.analucia', 'drafts', `${id}.md`);
   if (existsSync(order)) texts.push(readFileSync(order, 'utf8'));
+  else if (asId && existsSync(draft)) texts.push(readFileSync(draft, 'utf8').split('{id}').join(asId));
   const dir = join(root, '.analucia', 'amendments');
   if (existsSync(dir)) {
     for (const f of readdirSync(dir).filter((n) => n.endsWith('.md'))) {
@@ -88,7 +92,7 @@ function orderTexts(root, id) {
 export function docsCheck(root, id) {
   const earlier = detectEarlierRecords(trackedFiles(root));
   if (!earlier.length) return { folders: 0, commits: 0, added: 0, unnamed: [] };
-  const pattern = `^Analucia-Order: ${id.replace(/[.]/g, '\\.')}$`;
+  const pattern = `^Analucia-Order: ${(topicDraftId(root, id) ?? id).replace(/[.]/g, '\\.')}$`;
   const commits = git(root, ['log', '--format=%H', `--grep=${pattern}`]).stdout.split('\n').filter(Boolean);
   const added = new Set();
   for (const sha of commits) {

@@ -6,9 +6,13 @@ import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openRuns } from './guards.mjs';
 import { readLog } from './log.mjs';
-import { TOUCH_TARGET, activeMinutesOf, touchesOf } from './measures.mjs';
+import { TOUCH_TARGET, activeMinutesOf, touchKindVars, touchOrdersOf, touchesOf } from './measures.mjs';
+import { clickWaitingRuns, clickWaitingText } from './owner-steps.mjs';
 import { waitingFor } from './waiting.mjs';
 import { replay } from './state.mjs';
+import { quotaState, resetText } from './weekly-quota.mjs';
+import { waitingRuns } from './run-wait.mjs';
+import { staleSessions } from './sessions.mjs';
 
 // The button that answers each thing the owner can wait for.
 export const OWNER_BUTTON = { sign: 'FIRMAR', review: 'FIRMAR', place: 'FIRMAR', answer: 'IMPORTAR' };
@@ -49,6 +53,9 @@ export function ownerStatusLines(root, { now = new Date() } = {}) {
     return lines;
   }
   const { events } = readLog(root);
+  // ORD-0055 part 1 item 2 (OBS-237): the runs that wait for his click are said first, before the title.
+  const clicks = clickWaitingRuns(events);
+  if (clicks.length) lines.unshift({ key: 'owner.click_waiting', vars: { runs: clicks, now } });
   const orders = replay(events).orders;
   const open = openRuns(events);
   const w = waitingFor(root, events);
@@ -62,31 +69,49 @@ export function ownerStatusLines(root, { now = new Date() } = {}) {
     // ORD-0046 part 6: how many times the owner has acted on this order since his decision (target 2).
     const touches = touchesOf(events, id);
     // ORD-0047 part 17: the active minutes ride on the same line, so ESTADO stays within its lines.
-    if (touches !== null) lines.push({ key: 'ostatus.touches', vars: { n: touches, target: TOUCH_TARGET, minutes: activeMinutesOf(events, id) } });
+    if (touches !== null) lines.push({ key: 'ostatus.touches', vars: { n: touches.total, target: TOUCH_TARGET, minutes: activeMinutesOf(events, id) } });
   } else {
     lines.push({ key: 'ostatus.idle', vars: {} });
   }
-  if (w.owner.length) {
+  // ORD-0052 part 3 (OBS-248): the real touches by kind, per open order and the last three closed ones.
+  for (const id of touchOrdersOf(events, orders)) lines.push({ key: 'ostatus.touches_order', vars: touchKindVars(id, touchesOf(events, id)) });
+  // ORD-0055 part 1 item 5 (OBS-220, OBS-223): ESTADO shows only the next step, one. In this order: the click of a
+  // run that waits (the line above the title), what waits for him in FIRMAR (or the sheet), the one step a run waits
+  // for (OBS-242), and only then what an agent does next.
+  const stepWaits = waitingRuns(events)[0];
+  if (clicks.length) {
+    // the first line already is his next step
+  } else if (w.owner.length) {
     const first = w.owner[0];
-    lines.push({ key: 'ostatus.waits_you', vars: { act: first.act, id: first.id, button: OWNER_BUTTON[first.act] ?? 'FIRMAR', more: w.owner.length > 1 ? w.owner.length - 1 : 0 } });
+    lines.push({ key: 'ostatus.waits_you', vars: { act: first.act, id: first.id, button: OWNER_BUTTON[first.act] ?? 'FIRMAR' } });
+  } else if (stepWaits) {
+    lines.push({ key: 'ostatus.run_waits', vars: { id: stepWaits.id, step: stepWaits.for } });
   } else {
     lines.push({ key: 'ostatus.waits_none', vars: {} });
+    if (!open.length) {
+      const next = [...w.executor, ...w.director][0];
+      lines.push(next ? { key: 'ostatus.next', vars: { act: next.act, id: next.id } } : { key: 'ostatus.next_none', vars: {} });
+    }
   }
-  if (!open.length) {
-    const next = [...w.executor, ...w.director][0];
-    const live = Object.values(orders).some((o) => !['closed', 'rejected', 'superseded', 'cancelled'].includes(o.state));
-    if (next) lines.push({ key: 'ostatus.next', vars: { act: next.act, id: next.id } });
-    else if (!live || !w.owner.length) lines.push({ key: 'ostatus.next_none', vars: {} });
-  }
+  // ORD-0050 part 7 item 4: the old sessions he can archive, in one block.
+  try {
+    const stale = staleSessions(root, events, { now });
+    if (stale.length) lines.push({ key: 'ostatus.stale_title', vars: { n: stale.length } }, ...stale.slice(0, 3).map((s) => ({ key: 'ostatus.stale_item', vars: { name: s.name, date: s.started.slice(0, 10) } })));
+  } catch { /* the block is a help */ }
+  // ORD-0050 part 3 (OBS-216): the week's use, only when the project sets a weekly budget.
+  try {
+    const q = quotaState(root, { now });
+    if (q.configured) lines.push(q.missing ? { key: 'ostatus.quota_missing', vars: {} } : { key: 'ostatus.quota', vars: { pct: q.pct, reset: resetText(q) } });
+  } catch { /* the line is a help */ }
   return lines;
 }
 
 // The text, in the owner's catalog `t`. The act of a line is spelled with the words of status.wait.<act>.
 export function ownerStatusText(root, t) {
   return ownerStatusLines(root).map(({ key, vars }) => {
+    if (key === 'owner.click_waiting') return clickWaitingText(t, vars.runs, vars.now);
     const v = { ...vars };
     if (v.act) v.act = t(`status.wait.${v.act}`);
-    if (key === 'ostatus.waits_you') v.more = v.more ? t('ostatus.more', { n: v.more }) : '';
     return t(key, v);
   });
 }

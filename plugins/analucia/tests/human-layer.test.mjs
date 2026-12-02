@@ -220,7 +220,7 @@ test('derive shows an interrupted session with the command to resume it, and a r
   const sessions = JSON.parse(views.state).sessions;
   assert.deepEqual(sessions.map((s) => [s.session, s.order, s.status, s.run_open]), [['aaa', null, 'interrupted', false], ['bbb', 'ORD-0001', 'ended', true]]);
   assert.match(views.resume, /## Sessions \(2\)\n\n- ORD-0001: 1 session\(s\)\n- no order: 1 session\(s\), 1 interrupted/);
-  assert.match(views.resume, /- interrupted: session aaa \(no order\) started \S+, never ended\. Resume it: claude --resume aaa/);
+  assert.match(views.resume, /- 1 interrupted session\(s\): "aos sessions --stale" lists the ones you can archive/); // ORD-0050 part 7 item 4
   assert.match(views.resume, /- run still open: session bbb ended \S+ \(other\) while the run of ORD-0001 was open\. Resume it: claude --resume bbb, or record the outcome with aos run finish ORD-0001/);
   // A resume of the same session is a continuation, not an interruption.
   hook(root, 'session-start', { session_id: 'aaa', source: 'resume' });

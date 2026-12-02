@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { listDrafts } from '../lib/drafts.mjs';
 import { hashLF } from '../lib/lock.mjs';
@@ -90,7 +91,9 @@ test('aos preflight works for a draft, before the owner is asked to place anythi
   const root = project();
   writeFileSync(join(root, '.analucia', 'drafts', 'ORD-0001.md'), order('ORD-0001'));
   writeFileSync(join(root, '.analucia', 'drafts', 'ORD-0001.request.md'), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', 'ORD-0001.json'), verifyFile('ORD-0001', PRE));
-  assert.equal(listDrafts(root)[0].ok, true);
+  writeFileSync(join(root, '.analucia', 'drafts', 'ORD-0001.md'), order('ORD-0001').replace('cost_effect: none\n', 'cost_effect: none\ndecision: the owner asked for it\n'));
+  autoDecide(root);
+  assert.equal(listDrafts(root)[0].ok, true, listDrafts(root)[0].problems.join('; '));
   const bad = aos(root, ['preflight', 'ORD-0001']);
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /^FAIL the tool is present/m);
@@ -101,7 +104,7 @@ test('aos preflight works for a draft, before the owner is asked to place anythi
   assert.match(lines.join('\n'), /ORD-0001 was not placed: E_PREFLIGHT_FAILED .*the tool is present/);
   assert.ok(existsSync(join(root, '.analucia', 'drafts', 'ORD-0001.md')));
   assert.equal(existsSync(join(root, '.analucia', 'orders', 'ORD-0001.md')), false);
-  assert.equal(log(root), '');
+  assert.equal(readLog(root).events.map((e) => e.type).join(','), 'decision.recorded', 'only the decision recorded before the draft');
   // With the prerequisite in place it is placed.
   writeFileSync(join(root, 'tool.txt'), 'x\n');
   assert.equal(aos(root, ['preflight', 'ORD-0001']).status, 0);

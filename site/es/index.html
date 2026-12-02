@@ -166,7 +166,7 @@ document.addEventListener('DOMContentLoaded', function () {
       <p class="band"><strong>Registro a prueba de alteraciones.</strong>Cada paso se escribe en un registro encadenado. Si alguien edita el pasado, la cadena se rompe y la herramienta te avisa.</p>
       <ul class="cards small">
         <li class="card"><p><strong>¿Se interrumpió?</strong> Retoma donde se detuvo; la herramienta muestra lo que quedó abierto.</p></li>
-        <li class="card"><p><strong>¿Demasiado riesgo?</strong> Las órdenes de mayor riesgo necesitan tu confirmación escrita, y su verificación ejecuta cada comprobación una vez.</p></li>
+        <li class="card"><p><strong>¿Demasiado riesgo?</strong> Las órdenes de mayor riesgo necesitan tu confirmación escrita, y su verificación ejecuta cada comprobación una vez y vuelve a ejecutar solo la que falló.</p></li>
         <li class="card"><p><strong>¿Perdiste tu portátil?</strong> El proyecto se reconstruye desde el repositorio.</p></li>
         <li class="card"><p><strong>¿Hay que parar?</strong> Un mensaje que sea solo STOP, ALTO, DETENER o PARA detiene el proyecto. Solo tú lo reanudas.</p></li>
         <li class="card"><p><strong>¿Quién dirige?</strong> Un director por proyecto.</p></li>
@@ -181,28 +181,31 @@ document.addEventListener('DOMContentLoaded', function () {
         <li class="card"><p><strong>IMPORTAR</strong> trae de vuelta al proyecto tu hoja ya llenada.</p></li>
         <li class="card"><p><strong>REPARAR</strong> repara el registro si alguna vez se rompe.</p></li>
         <li class="card"><p><strong>ACTUALIZAR</strong> actualiza el plugin instalado a la versión actual; ningún otro paso.</p></li>
+      <li class="card"><p><strong>ESTADO</strong> muestra qué orden corre, en qué parte va y si espera algo de ti; solo lee.</p></li>
+      <li class="card"><p><strong>PERMISOS</strong> el único botón para los archivos de permisos; muestra qué cambia y te pide escribir una palabra.</p></li>
       </ul>
 
       <figure class="panel" aria-labelledby="flow-title">
         <figcaption><span class="kicker" id="flow-title">El ciclo de un vistazo · tus dos toques</span></figcaption>
         <div class="flow-scroll">
-          <svg class="loopd" id="loop-diagram" viewBox="0 0 680 400" role="img" aria-labelledby="loop-svg-t loop-svg-d" focusable="false">
+          <svg class="loopd" id="loop-diagram" viewBox="0 0 680 396" role="img" aria-labelledby="loop-svg-t loop-svg-d" focusable="false">
             <title id="loop-svg-t">El ciclo con tus dos toques</title>
-            <desc id="loop-svg-d">Las reglas del ciclo gobiernan cada paso. Dentro del orquestador, que viene después: la orden del director, la ejecución del ejecutor, la verificación con aos verify y la firma con CLOSE y MERGE. Toque uno: tú pides. Toque dos: tú firmas. Las observaciones convierten cada falla en una prueba o una regla. Las métricas por orden vienen después.</desc>
+            <desc id="loop-svg-d">Las reglas del ciclo gobiernan cada paso. El orquestador ejecuta la orden, la corrida, la verificación y la firma con CLOSE y MERGE. Toque uno: tú pides. Toque dos: tú firmas. Las observaciones convierten cada falla en una prueba o una regla. Las métricas por orden muestran los toques y el tiempo activo. El costo en dinero aún no se muestra.</desc>
             <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" class="ar"/></marker></defs>
             <rect class="b rules" x="40" y="20" width="600" height="56" rx="8"/>
             <text x="340" y="38" class="h">Reglas del ciclo</text><text x="340" y="58" class="s">plugin, AGENTS.md, specs · gobiernan cada paso</text>
             <path class="ln" d="M340 76V94"/>
-            <rect class="b soon" x="40" y="96" width="600" height="160" rx="16"/>
-            <text x="340" y="116" class="h">Orquestador (próximo)</text><text x="340" y="134" class="s">sesión nueva por corrida, modelo por rol, pasa los mensajes</text>
+            <rect class="b orch" data-feature="orchestrator" data-status="available" x="40" y="96" width="600" height="160" rx="16"/>
+            <text x="340" y="116" class="h">Orquestador</text><text x="340" y="134" class="s">sesión nueva por corrida, modelo por rol, pasa los mensajes</text>
             <rect class="b step" x="60" y="152" width="125" height="56" rx="8"/><text x="122" y="170" class="h">Orden</text><text x="122" y="190" class="s">Director</text>
             <rect class="b step" x="205" y="152" width="125" height="56" rx="8"/><text x="267" y="170" class="h">Ejecución</text><text x="267" y="190" class="s">Ejecutor</text>
             <rect class="b step" x="350" y="152" width="125" height="56" rx="8"/><text x="412" y="170" class="h">Verificación</text><text x="412" y="190" class="s">aos verify</text>
             <rect class="b touch" x="495" y="152" width="125" height="56" rx="8"/><text x="557" y="170" class="h">Firma</text><text x="557" y="190" class="s">CLOSE y MERGE</text>
             <path class="ln" d="M185 180H203"/><path class="ln" d="M330 180H348"/><path class="ln" d="M475 180H493"/>
             <text x="122" y="232" class="s tt">toque 1: pides</text><text x="557" y="232" class="s tt">toque 2: firmas</text>
-            <rect class="b obs" x="40" y="276" width="280" height="56" rx="8"/><text x="180" y="294" class="h">Observaciones</text><text x="180" y="314" class="s">↻ cada falla vuelve prueba o regla</text>
-            <rect class="b soon" x="360" y="276" width="280" height="56" rx="8"/><text x="500" y="294" class="h">Métricas por orden (próximo)</text><text x="500" y="314" class="s">toques, tiempo activo, costo</text>
+            <rect class="b obs" x="40" y="276" width="280" height="104" rx="8"/><text x="180" y="318" class="h">Observaciones</text><text x="180" y="340" class="s">↻ cada falla vuelve prueba o regla</text>
+            <rect class="b metrics" data-feature="metrics" data-status="available" x="360" y="276" width="280" height="56" rx="8"/><text x="500" y="294" class="h">Métricas por orden</text><text x="500" y="314" class="s">toques y tiempo activo</text>
+            <rect class="b soon" data-feature="cost" data-status="not-yet" x="360" y="348" width="280" height="32" rx="8"/><text x="500" y="364" class="s">costo en dinero (aún no)</text>
           </svg>
         </div>
         <ul class="legend" aria-label="Leyenda">
@@ -267,17 +270,24 @@ Document: Hosting options for the new app (order ORD-0018)
     </div>
   </section>
 
-  <section class="view" id="next" data-status="not-available" aria-labelledby="h-next">
+  <section class="view" id="orchestrator" data-feature="orchestrator" data-status="available" aria-labelledby="h-orchestrator">
     <div class="wrap">
-      <p class="tag">Próximamente</p>
-      <h2 id="h-next">Próximamente: <em>el orquestador.</em></h2>
-      <p class="lead">Aún no está disponible. Hacia aquí va el ciclo.</p>
+      <p class="tag">Disponible</p>
+      <h2 id="h-orchestrator">El orquestador, <em>primera versión.</em></h2>
+      <p class="lead">Disponible hoy en su primera versión. Hace exactamente esto, y la lista de abajo dice lo que todavía no hace.</p>
       <ul class="cards small">
-        <li class="card"><p><strong>Una sesión nueva en cada corrida.</strong> Cada corrida empieza limpia.</p></li>
-        <li class="card"><p><strong>Un modelo para cada rol.</strong> El director y el ejecutor reciben cada uno el que les conviene.</p></li>
-        <li class="card"><p><strong>Lleva los mensajes.</strong> Entre director y ejecutor, para que tú solo pidas y firmes.</p></li>
+        <li class="card"><p><strong>Un despachador que coloca tus borradores.</strong> Los borradores que decidiste se vuelven órdenes.</p></li>
+        <li class="card"><p><strong>Un modelo para cada rol.</strong> Elige el modelo del director y el del ejecutor.</p></li>
+        <li class="card"><p><strong>El encargo de cada corrida.</strong> Lo escribe por ti, para que cada corrida empiece con todo lo que necesita.</p></li>
+        <li class="card"><p><strong>La siguiente corrida como tarjeta.</strong> Propone la siguiente corrida y tú haces un clic por corrida.</p></li>
+        <li class="card"><p><strong>FIRMAR, en palabras sencillas.</strong> Empieza con el nombre del proyecto y luego te pregunta lo que debes decidir.</p></li>
+        <li class="card" data-feature="metrics" data-status="available"><p><strong>ESTADO.</strong> Muestra tus intervenciones y los minutos activos.</p></li>
       </ul>
-      <p class="band"><strong>Aún no disponible.</strong>Nada de esta sección funciona hoy.</p>
+      <h3 class="sub">Lo que todavía no hace</h3>
+      <ul class="cards small" data-not-yet>
+        <li class="card" data-feature="auto-runs" data-status="not-yet"><p>No abre corridas por sí solo: cada corrida empieza con tu clic.</p></li>
+        <li class="card" data-feature="cost" data-status="not-yet"><p>No muestra un costo en dinero por orden. Lee cuánto usó cada orden y dice cuando no lo sabe.</p></li>
+      </ul>
     </div>
   </section>
 

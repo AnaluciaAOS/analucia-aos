@@ -26,14 +26,42 @@ export function declaredDirector(root, session, events) {
 const projectName = (root) => projectCode(root) ?? basename(resolve(root));
 export const executorName = (root) => `${EXECUTOR_PREFIX} ${projectName(root)}`;
 export const directorName = (root) => `${DIRECTOR_NAME} ${projectName(root)}`;
+// ORD-0050 part 7 item 3 (OBS-234): a session that declared no role is "<project> (sin rol)" until it does.
+export const noRoleName = (root) => `${projectName(root)} (sin rol)`;
+
+// The role the session declared last, 'director', 'executor' or null.
+export function declaredRole(root, session, events) {
+  if (!session) return null;
+  let list = events;
+  if (!list) {
+    try { list = readLog(root).events; } catch { return null; }
+  }
+  return list.filter((e) => e.type === 'role.declared' && e.agent?.session === session).at(-1)?.payload?.role ?? null;
+}
+
+// "<ID> run <N>": the run this session started, flat (every run is a session of its own, with the name the dispatcher prints).
+export function runNameOf(events, session) {
+  if (!session) return null;
+  const e = [...events].reverse().find((x) => x.type === 'run.started' && x.subject && x.agent?.session === session);
+  return e ? `${e.subject} run ${e.payload?.run ?? '?'}` : null;
+}
+
 export function sessionName(root, session, events) {
-  return declaredDirector(root, session, events) ? directorName(root) : executorName(root);
+  let list = events;
+  if (!list) {
+    try { list = readLog(root).events; } catch { list = []; }
+  }
+  const role = declaredRole(root, session, list);
+  if (role === 'director') return directorName(root);
+  const run = runNameOf(list, session);
+  if (run) return run;
+  return role === 'executor' ? executorName(root) : noRoleName(root);
 }
 
 // A title this plugin gave (so it may replace it when the role changes).
 // Only the names this project produces (and the bare DIRECTOR of before): any other title, even one that starts
 // the same way, is a person's or another project's.
-export const isOwnName = (root, title) => title === DIRECTOR_NAME || title === directorName(root) || title === executorName(root);
+export const isOwnName = (root, title) => title === DIRECTOR_NAME || title === directorName(root) || title === executorName(root) || title === noRoleName(root);
 
 // What the hook answers: the title to set, or null when the session already has it or a person named it.
 export function titleToSet(root, wanted, current) {

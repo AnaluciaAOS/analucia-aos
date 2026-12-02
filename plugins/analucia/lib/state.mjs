@@ -10,7 +10,7 @@ const DRAWN = {
   paused: ['active'],
   blocked: ['active'],
   delivered: ['verified', 'active'], // delivered -> active is rework (counts as reopen, Q-61)
-  verified: ['closed'],
+  verified: ['closed', 'active'], // verified -> active: ORD-0051 part 5, an amendment or a give-back of a verified order (counts as reopen)
 };
 // "Terminal without delivery": rejected, superseded, cancelled can be entered from any state before delivery.
 const BEFORE_DELIVERY = ['draft', 'ready', 'queued', 'active', 'paused', 'blocked'];
@@ -76,7 +76,8 @@ export function checkRules(state, e, { wipLimit = 1, directorMayClose = new Set(
     throw new RuleError('E_TRANSITION', '"blocked" requires payload.reason as well as payload.blocked_by');
   }
   if (to === 'active') {
-    const active = Object.values(state.orders).filter((o) => o.state === 'active').length;
+    // ORD-0050 part 7 item 5: a run that waits for the owner does not count for wip_limit.
+    const active = Object.values(state.orders).filter((o) => o.state === 'active' && !o.waiting).length;
     if (active + 1 > wipLimit) throw new RuleError('E_WIP_LIMIT', `entering "active" would make ${active + 1} active orders; wip_limit is ${wipLimit}`);
   }
 }
@@ -104,7 +105,7 @@ export function applyEvent(state, e, line) {
     case 'order.state_changed': {
       const o = order();
       if (!o) break;
-      if (o.state === 'delivered' && e.payload.to === 'active') o.reopens++;
+      if ((o.state === 'delivered' || o.state === 'verified') && e.payload.to === 'active') o.reopens++;
       if (e.payload.to === 'active') o.last_outcome = null;
       o.state = e.payload.to;
       o.since = e.ts;
@@ -118,11 +119,16 @@ export function applyEvent(state, e, line) {
       if (order()) { order().runs++; order().last_line = line; }
       break;
     case 'run.finished':
-      if (order()) { order().last_outcome = e.payload.outcome; order().last_line = line; }
+      if (order()) { order().last_outcome = e.payload.outcome; order().last_line = line; order().waiting = null; }
+      break;
+    // ORD-0050 part 7 item 5 (OBS-242): a run that waits for the owner's one step; the order stays `active`.
+    case 'operation.logged':
+      if (order() && e.payload?.operation === 'run.wait') order().waiting = { for: String(e.payload.for ?? ''), since: e.ts };
+      else if (order() && e.payload?.operation === 'run.continue') order().waiting = null;
       break;
     case 'evidence.attached':
       if (order()) {
-        order().evidence.push({ path: e.payload.path ?? null, level: e.payload.level ?? null });
+        order().evidence.push({ path: e.payload.path ?? null, level: e.payload.level ?? null, ...(typeof e.payload.commit === 'string' ? { commit: e.payload.commit } : {}) });
         order().last_line = line;
       }
       break;

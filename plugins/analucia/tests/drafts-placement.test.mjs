@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { listDrafts, nextOrderId } from '../lib/drafts.mjs';
 import { isProtected } from '../lib/guards.mjs';
@@ -22,7 +23,7 @@ delete env.CLAUDE_PROJECT_DIR;
 const aos = (root, args, input = '') => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input, env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
 
-const order = (id, extra = []) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', ...extra, '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const order = (id, extra = []) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', 'decision: the owner asked for it', ...extra, '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const verifyFile = (id, run = 'exit 0') => `${JSON.stringify({ order: id, checks: [{ name: 'the check', run, expect_exit: 0 }] }, null, 2)}\n`;
 
 function project({ gitRepo = true } = {}) {
@@ -44,6 +45,7 @@ function project({ gitRepo = true } = {}) {
 const draft = (root, id, { md = order(id), json = verifyFile(id) } = {}) => {
   if (md !== null) writeFileSync(join(root, '.analucia', 'drafts', `${id}.md`), md);
   if (json !== null) writeFileSync(join(root, '.analucia', 'drafts', `${id}.request.md`), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', `${id}.json`), json);
+  autoDecide(root);
 };
 const owner = (answers) => {
   const lines = [];
@@ -97,7 +99,7 @@ test('nothing is placed without the typed confirmation, and an agent cannot give
   assert.match(r.stderr, /E_OWNER_TTY/);
   await assert.rejects(sign(root, { isTTY: false, ask: async () => 'PLACE' }), (x) => x.code === 'E_OWNER_TTY');
   // At the terminal, anything but PLACE leaves the draft where it is.
-  for (const typed of ['', 'yes', 'place', 'CLOSE']) {
+  for (const typed of ['', 'yes', 'CLOSE']) { // lower-case "place" is a typed word now (ORD-0051 part 5 item 7)
     const o = owner([typed]);
     const res = await sign(root, o);
     assert.deepEqual(res.placed, [], JSON.stringify(typed));
@@ -105,7 +107,19 @@ test('nothing is placed without the typed confirmation, and an agent cannot give
   }
   assert.ok(existsSync(join(root, '.analucia', 'drafts', 'ORD-0001.md')));
   for (const p of ['orders/ORD-0001.md', 'verify/ORD-0001.json', 'director.lock']) assert.equal(existsSync(join(root, '.analucia', p)), false, p);
-  assert.equal(readLog(root).events.length, 0, 'nothing in the log');
+  assert.deepEqual(readLog(root).events.map((e) => e.type), ['decision.recorded'], 'only the owner\'s decision, recorded before the draft: nothing else in the log');
+});
+
+test('FIRMAR shows each --empty-ok flag of a draft before the typed PLACE (ORD-0051 part 1 item 5)', async () => {
+  const root = project();
+  draft(root, 'ORD-0001', { json: verifyFile('ORD-0001', 'node plugins/analucia/bin/aos.mjs check text has report.md x --empty-ok') });
+  draft(root, 'ORD-0002');
+  const o = owner(['no']);
+  await sign(root, o);
+  const text = o.lines.join('\n');
+  assert.match(text, /ORD-0001 allows an empty result \(--empty-ok\) in the check "the check": it passes with nothing to check\./);
+  assert.doesNotMatch(text, /ORD-0002 allows an empty result/);
+  assert.match(o.prompts[0], /^Type PLACE/, 'and the flag came before the question');
 });
 
 test('PLACE: the valid draft is copied, hashed into a director.lock written by the tool, and admitted; the invalid one stays with its reason', async () => {
@@ -133,9 +147,9 @@ test('PLACE: the valid draft is copied, hashed into a director.lock written by t
   assert.deepEqual(checkLock(root), []);
   assert.equal(stateOf(root, 'ORD-0001'), 'queued');
   const events = readLog(root).events;
-  assert.deepEqual(events.map((e) => `${e.type}:${e.actor}`), ['record.created:director', 'order.state_changed:director', 'order.state_changed:director', 'operation.logged:owner']);
-  assert.ok(events[0].payload.pins.plugin, 'admitted with pins');
-  assert.deepEqual(events[3].payload, { operation: 'drafts_placed', orders: ['ORD-0001'] });
+  assert.deepEqual(events.map((e) => `${e.type}:${e.actor}`), ['decision.recorded:director', 'decision.recorded:director', 'record.created:director', 'order.state_changed:director', 'order.state_changed:director', 'decision.recorded:owner', 'operation.logged:owner']);
+  assert.ok(events[2].payload.pins.plugin, 'admitted with pins');
+  assert.deepEqual(events[6].payload, { operation: 'drafts_placed', orders: ['ORD-0001'] });
   assert.equal(verifyChain(readFileSync(logPath(root))), null);
   // The draft left the drafts folder; the invalid one is still there.
   assert.equal(existsSync(join(root, '.analucia', 'drafts', 'ORD-0001.md')), false);

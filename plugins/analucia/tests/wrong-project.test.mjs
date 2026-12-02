@@ -93,9 +93,9 @@ test('a prompt of this project gets no line, and words that only look like IDs a
   }
   // The hook still names the session (ORD-0041 part 3), with or without a note.
   const titled = JSON.parse(hook(here, 'continue', { session_title: '' }).stdout).hookSpecificOutput;
-  assert.deepEqual(titled, { hookEventName: 'UserPromptSubmit', sessionTitle: 'EJECUTOR SHOP' });
+  assert.deepEqual(titled, { hookEventName: 'UserPromptSubmit', sessionTitle: 'SHOP (sin rol)' });
   const both = JSON.parse(hook(here, 'Run BOOK-0001', { session_title: '' }).stdout).hookSpecificOutput;
-  assert.equal(both.sessionTitle, 'EJECUTOR SHOP');
+  assert.equal(both.sessionTitle, 'SHOP (sin rol)');
   assert.match(both.additionalContext, /another project/);
   // It writes nothing, and outside a project it is silent.
   assert.equal(readLog(here).events.length, 2);

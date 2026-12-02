@@ -16,12 +16,13 @@ import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { missingLines, reportCheck, reportTemplate } from '../lib/report.mjs';
 import { replay } from '../lib/state.mjs';
 import { validateVerifyText } from '../lib/validate.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env };
 delete env.CLAUDE_PROJECT_DIR;
 delete env.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
+const aos = (root, args) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env });
 const REPORT = '.analucia/evidence/ORD-0001/report.md';
 const LINES = [
   { name: 'the public main', pattern: '^Public main: [0-9a-f]{40}$' },

@@ -64,14 +64,15 @@ test('routing rule: executor Sonnet at medium; Opus at high only for a migration
 test('unauthorized work is rejected: a draft with no matching owner decision is not placed; an order that is not admitted cannot be run', () => {
   const root = project();
   draft(root, 'DEMO-0001', { extra: [`decision: ${DECISION}`] }); // no decision.recorded at all
-  assert.equal(planNext(root).action, 'owner', 'a draft nobody decided is the owner\'s step');
-  assert.equal(dispatch(root).stopped, 'owner');
+  assert.equal(planNext(root).action, 'idle', 'a draft nobody decided is not ready: the director records the decision (ORD-0050 part 2)');
+  assert.equal(planNext(root).step.who, 'director');
+  assert.equal(dispatch(root).stopped, 'idle');
   assert.equal(state(root, 'DEMO-0001'), undefined, 'not placed');
   // A decision whose text differs, or one recorded by an executor or the system, does not count.
   decide(root, 'DEMO-0001', { text: 'Otra cosa' });
   assert.equal(decisionMatches(events(root), 'DEMO-0001', DECISION), false);
   for (const actor of ['executor', 'system']) assert.equal(decisionMatches([{ type: 'decision.recorded', actor, subject: 'DEMO-0001', payload: { text: DECISION, orders: ['DEMO-0001'] } }], 'DEMO-0001', DECISION), false, actor);
-  assert.equal(dispatch(root).stopped, 'owner');
+  assert.equal(dispatch(root).stopped, 'idle');
   // A high-risk draft is the owner's even with a matching decision.
   const hi = project();
   ready(hi, 'DEMO-0001', { risk: 'high' });
@@ -106,7 +107,7 @@ test('a draft with the owner decision is placed and admitted by the dispatcher, 
 test('a dependency that is not done blocks the start', () => {
   const root = project();
   ready(root, 'DEMO-0001');
-  ready(root, 'DEMO-0002', { extra: ['depends_on: [DEMO-0001]'] });
+  ready(root, 'DEMO-0002', { extra: [`decision: ${DECISION}`, 'depends_on: [DEMO-0001]', 'depends_why: the second one builds on the first'] });
   placeDrafts(root, { by: 'dispatcher' });
   assert.equal(state(root, 'DEMO-0001'), 'queued');
   assert.equal(aos(root, ['run', 'start', 'DEMO-0001']).status, 0);
@@ -252,7 +253,8 @@ test('the lines for the owner are in tú; FIRMAR\'s line and the dispatch output
   assert.equal(out.status, 0, out.stderr);
   const lines = out.stdout.trimEnd().split('\n');
   assert.match(lines[0], /^Colocadas: DEMO-0001\.$/);
-  assert.match(lines[1], /^Sigue: DEMO-0001 run 1 con claude-sonnet-5-5 y esfuerzo medium\./);
+  // ORD-0057 part 1 item 1: with no run open the executor that proposes the card does not exist yet: the director opens it.
+  assert.match(lines[1], /^La tarjeta de la corrida 1 de DEMO-0001 la abre el director: .*dispatch --brief$/);
   assert.match(lines.at(-1), /^OK: /);
   assert.doesNotMatch(out.stdout, /\busted\b|\bsu\b|\bsus\b|\bpulse\b/i);
 });

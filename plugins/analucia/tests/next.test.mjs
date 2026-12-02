@@ -8,12 +8,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { test } from 'node:test';
+import { recordDecision } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { AOS_BIN } from '../lib/cli.mjs';
 import { installLaunchers, launcherFile } from '../lib/launchers.mjs';
 import { hashLF } from '../lib/lock.mjs';
 import { appendEvent, logPath } from '../lib/log.mjs';
 import { nextLine, nextStep } from '../lib/next.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
@@ -36,7 +38,7 @@ const noProjectAbove = (dir) => {
   }
 };
 
-const ORDER = (id) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const ORDER = (id) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', 'decision: the owner asked for it', '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const VERIFY = (id) => JSON.stringify({ order: id, checks: [{ name: 'the check', run: 'exit 0', expect_exit: 0 }] });
 
 // An initialised project (locale en) with the given orders queued.
@@ -45,7 +47,7 @@ function project(ids = [], { locale = 'en' } = {}) {
   const a = join(root, '.analucia');
   for (const d of ['orders', 'verify', 'evidence', 'drafts']) mkdirSync(join(a, d), { recursive: true });
   writeFileSync(join(a, 'project.json'), `${JSON.stringify({ wip_limit: 3, locale })}\n`);
-  writeFileSync(logPath(root), '');
+  writeFileSync(logPath(root), ''); recordDecision(root);
   writeFileSync(join(a, 'evidence', 'report.md'), '# r\n\n## Evidencia\n\nx\n\nOUTCOME: done\n');
   const files = {};
   for (const id of ids) {
@@ -59,7 +61,7 @@ function project(ids = [], { locale = 'en' } = {}) {
   if (ids.length) writeFileSync(join(a, 'director.lock'), JSON.stringify({ files }));
   return root;
 }
-const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
+const aos = (root, args) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env });
 const start = (root, id) => assert.equal(aos(root, ['run', 'start', id]).status, 0);
 const finish = (root, id, outcome, extra = []) => assert.equal(aos(root, ['run', 'finish', id, '--outcome', outcome, '--evidence', '.analucia/evidence/report.md', ...extra]).status, 0);
 const draft = (root, id, { verify = true } = {}) => {
@@ -93,7 +95,8 @@ test('halt comes first, then a broken log', () => {
   start(root, 'ORD-0001');
   writeFileSync(join(root, '.analucia', 'HALT'), `${JSON.stringify({ reason: 'checking costs', since: '2026-11-14T09:00:00.000-05:00', by: 'owner' })}\n`);
   const halted = oneLine(next(root), 'halt');
-  assert.equal(halted, `The project is halted (checking costs). Next (owner): to let the agents work again, run this in your own terminal: ${CMD} resume.`);
+  // ORD-0055 part 1 item 3: an owner step names its launcher, never a command, also before the launcher is in the folder.
+  assert.equal(halted, `The project is halted (checking costs). Next (owner): to let the agents work again, double-click ${launcherFile('REANUDAR')} in the project folder (if it is not there, ask your Claude session to create the launchers).`);
   installLaunchers(root);
   assert.equal(oneLine(next(root), 'halt with launchers'), `The project is halted (checking costs). Next (owner): to let the agents work again, double-click ${launcherFile('REANUDAR')} in ${posix(root)}.`);
 
@@ -110,7 +113,7 @@ test('drafts or orders waiting for the owner come before an open run', () => {
   const root = project(['ORD-0001', 'ORD-0002']);
   start(root, 'ORD-0001');
   draft(root, 'ORD-0003');
-  assert.equal(oneLine(next(root), 'draft waiting'), `Next (owner): run this in your own terminal: ${CMD} sign. Waiting for you: 1 draft order(s) to place (ORD-0003).`);
+  assert.equal(oneLine(next(root), 'draft waiting'), `Next (owner): double-click ${launcherFile('FIRMAR')} in the project folder (if it is not there, ask your Claude session to create the launchers). Waiting for you: 1 draft order(s) to place (ORD-0003).`); // ORD-0055 part 1 item 3
   finish(root, 'ORD-0001', 'done');
   installLaunchers(root, { only: ['FIRMAR'] });
   assert.equal(oneLine(next(root), 'draft and finished order'), `Next (owner): double-click ${launcherFile('FIRMAR')} in ${posix(root)}. Waiting for you: 1 draft order(s) to place (ORD-0003); 1 finished order(s) to sign (ORD-0001).`);

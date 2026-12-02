@@ -29,33 +29,10 @@ export const LAUNCHERS = [
 export const LAUNCHER_NAMES = LAUNCHERS.map((l) => l.name);
 // The launcher file a person clicks on this platform.
 export const launcherFile = (name, platform = process.platform) => `${name}.${platform === 'win32' ? 'cmd' : 'sh'}`;
-// Exit code of the runner when no copy of the plugin was found.
-export const NOT_FOUND_EXIT = 86;
-
-// The runner, the same text in both files: it runs inside `node -e "…"`, so it holds no double quote, percent
-// sign, dollar sign, backtick or backslash. argv[1] is the launcher's folder, the rest are the aos arguments.
-export const RUNNER = [
-  "const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process');",
-  "const here=process.argv[1];",
-  "let aos=path.join(here,'plugins','analucia','bin','aos.mjs');",
-  'if(!fs.existsSync(aos)){',
-  "const cfg=(process.env.CLAUDE_CONFIG_DIR||'').trim()||path.join(os.homedir(),'.claude');",
-  "const cache=path.join(cfg,'plugins','cache');",
-  "const num=(v)=>v.split('.').map(Number);",
-  'const found=[];',
-  // every marketplace the plugin was installed from: the public one and the private one have their own names
-  'for(const m of (fs.existsSync(cache)?fs.readdirSync(cache):[])){',
-  "const base=path.join(cache,m,'analucia');",
-  'for(const v of (fs.existsSync(base)?fs.readdirSync(base):[])){',
-  "if(v.split('.').length===3&&v.split('.').every((n)=>String(Number(n))===n)&&fs.existsSync(path.join(base,v,'bin','aos.mjs')))found.push([v,path.join(base,v,'bin','aos.mjs')]);",
-  '}}',
-  'found.sort((x,y)=>{const a=num(x[0]),b=num(y[0]);return a[0]-b[0]||a[1]-b[1]||a[2]-b[2];});',
-  `if(!found.length)process.exit(${NOT_FOUND_EXIT});`,
-  'aos=found[found.length-1][1];',
-  '}',
-  "const r=cp.spawnSync(process.execPath,[aos,...process.argv.slice(2)],{stdio:'inherit'});",
-  'process.exit(r.status===null?1:r.status);',
-].join('');
+// The runner (the same text in both files) and its exit code when no copy of the plugin was found: lib/runner.mjs,
+// which the pre-push hook and the printed commands share (ORD-0055 part 1 item 3).
+import { NOT_FOUND_EXIT, RUNNER } from './runner.mjs';
+export { NOT_FOUND_EXIT, RUNNER };
 
 // Catalog texts are written into shell files: keep only what is safe inside a batch `echo` and a quoted sh string.
 const safe = (s) => String(s).replace(/["%&|<>^!`$\\()]/g, '').replace(/\r?\n/g, ' ').trim();

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { LAUNCHER_NAMES, installLaunchers } from '../lib/launchers.mjs';
 import { close, verify } from '../lib/lifecycle.mjs';
@@ -61,6 +62,7 @@ const stateOf = (root, id) => replay(readLog(root).events).orders[id]?.state;
 const draft = (root, id) => {
   writeFileSync(join(root, '.analucia', 'drafts', `${id}.md`), order(id).replace('---\n\n', `decision: ${DECISION}\n---\n\n`));
   writeFileSync(join(root, '.analucia', 'drafts', `${id}.request.md`), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', `${id}.json`), JSON.stringify({ order: id, checks: [{ name: 'x', run: 'exit 0', expect_exit: 0 }] }));
+  autoDecide(root);
 };
 // The owner at the terminal: answers each question from a script of [pattern, answer] pairs, in order of the questions.
 function owner(script, { open } = {}) {
@@ -91,7 +93,7 @@ test('the first line is the project\'s name: its code, else its folder name', as
   assert.equal(o2.lines[0], `Proyecto: ${folder}`);
 });
 
-test('the order of the items: drafts, then each order with its own documents right before its checks, then the closed orders\' documents last', async () => {
+test('the order of the items: drafts, then each order with its own documents right before its checks, then the closed orders\' documents never', async () => {
   const root = project(['DEMO-0001', 'DEMO-0002', 'DEMO-0003']);
   // DEMO-0003: delivered, verified by the tool and closed long ago, with a document nobody decided on.
   delivered(root, 'DEMO-0003');
@@ -117,8 +119,13 @@ test('the order of the items: drafts, then each order with its own documents rig
     viejo: at(L, /Documento: Documento viejo/),
     confirm: at(L, /^\? Escribe CERRAR/),
   };
+  // ORD-0051 part 5 item 5 (OBS-240): the document of the closed order is never shown again.
+  assert.equal(idx.closedHeading, -1);
+  assert.equal(idx.viejo, -1);
+  delete idx.closedHeading;
+  delete idx.viejo;
   for (const [k, v] of Object.entries(idx)) assert.ok(v >= 0, `${k} is shown: ${L.join('\n')}`);
-  assert.deepEqual(Object.entries(idx).sort((a, b) => a[1] - b[1]).map(([k]) => k), ['project', 'drafts', 'uno', 'check1', 'dos', 'check2', 'closedHeading', 'viejo', 'confirm']);
+  assert.deepEqual(Object.entries(idx).sort((a, b) => a[1] - b[1]).map(([k]) => k), ['project', 'drafts', 'uno', 'check1', 'dos', 'check2', 'confirm']);
   assert.deepEqual(r.signed.sort(), ['DEMO-0001', 'DEMO-0002']);
   assert.deepEqual(r.placed, ['DEMO-0004']);
 });

@@ -94,6 +94,39 @@ test('--no-run parses and compiles but runs nothing; an unknown draft and a miss
   assert.equal(existsSync(join(root, 'written.txt')), false, 'nothing was run');
 });
 
+// ORD-0051 part 1 item 6 (d): each preflight check must also hold on a tree where the order's work is done.
+test('a preflight check that holds now but not where the order\'s work is done is a problem; one that accepts both states passes', () => {
+  const root = project({
+    preflight: [
+      { name: 'old script there', run: 'd=scripts; test -e "$d/old.sh"', expect_exit: 0 },
+      { name: 'old script before or after', run: 'd=scripts; test -e "$d/old.sh" || test ! -e "$d/old.sh"', expect_exit: 0 },
+      { name: 'present file', run: 'test -f present.txt', expect_exit: 0 },
+    ],
+    checks: [{ name: 'part 1: the old script is gone', run: 'test ! -e scripts/old.sh', expect_exit: 0 }],
+  });
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  writeFileSync(join(root, 'scripts', 'old.sh'), 'echo old\n');
+  const orderPath = join(root, '.analucia', 'drafts', 'draft-tried.md');
+  const text = ['---', 'id: {id}', 'title: Try me', 'kind: fix', 'created: 2026-11-22', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', '---', '', '## Part 1', '', 'Part 1 deletes `scripts/old.sh`.', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+  writeFileSync(orderPath, text);
+  const git = (...a) => spawnSync('git', ['-C', root, ...a], { encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 't');
+  git('config', 'user.email', 't@example.com');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const r = tryDraft(root, 'tried');
+  assert.equal(by(r, 'old script there').status, 'own');
+  assert.match(by(r, 'old script there').why, /holds now but not on a tree where the order's work is done/);
+  assert.ok(r.problems.some((p) => /old script there/.test(p)));
+  assert.equal(by(r, 'old script before or after').status, 'pass');
+  assert.match(by(r, 'old script before or after').why, /also holds where the order's work is done/);
+  assert.equal(by(r, 'present file').status, 'pass');
+  assert.equal(r.ok, false);
+  // nothing is left next to the project
+  assert.equal(existsSync(join(root, '..', `.aos-after-${process.pid}`)), false);
+});
+
 test('the director entrypoint says to try the checks before placing', () => {
   const entry = spawnSync(process.execPath, [AOS, 'text', 'has', fileURLToPath(new URL('../templates/director-entry.md', import.meta.url)), 'drafts --try <topic>'], { encoding: 'utf8' });
   assert.equal(entry.status, 0, entry.stderr);

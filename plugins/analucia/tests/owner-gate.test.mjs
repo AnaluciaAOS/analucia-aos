@@ -15,12 +15,13 @@ import { hashLF } from '../lib/lock.mjs';
 import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { sign } from '../lib/sign.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 delete env.CLAUDE_PROJECT_DIR;
 delete env.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
+const aos = (root, args) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
 const CMD = `node "${AOS_BIN}"`;
 const REPORT = '# r\n\n## Evidencia\n\nx\n\nWork: complete\nOUTCOME: done\n';

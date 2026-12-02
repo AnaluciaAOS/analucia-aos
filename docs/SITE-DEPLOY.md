@@ -1,6 +1,6 @@
 # Putting the website online
 
-Current zip: built on 2026-11-21 from commit `e94a09f` (the `site/` folder as it is in that commit; the site of version 0.7.0, in four languages).
+Current zip: built on 2026-11-24 from commit `e23421e` (the `site/` folder as it is in that commit, with `core.autocrlf=false`, so its files are the bytes of the commit), after the public repository had version 0.9.0. It has the orchestrator as an available section, the loop diagram and the nine launchers that say what 0.9.0 does, in four languages, and the http to https redirect in `.htaccess`. The previous zip (from `aea2063`) is kept next to it as `analucia-site.zip.before`.
 
 For the owner. The site is five files and three language folders in `site/`. They are packed into one file, `analucia-site.zip`, that you upload to your hosting. It runs on any shared hosting with cPanel (Apache); nothing has to be installed.
 
@@ -49,9 +49,9 @@ Open these in a private browser window:
 
 If the page shows without colours, `style.css` is missing or in the wrong folder: repeat step 1.7.
 
-## 3. Turn on HTTPS (once the certificate shows)
+## 3. HTTPS (already in the package)
 
-Most cPanel hosts issue a free certificate automatically; it can take a few hours after the domain points to the hosting. Wait until `https://analuciaaos.com/` opens with the padlock and no warning. **Only then** add these lines at the end of `.htaccess` (File Manager, select `.htaccess`, **Edit**, save):
+The certificate is valid (ORD-0048 read it: until 2027-01-27), so the redirect lines are now in the `.htaccess` inside the package (ORD-0049). You add nothing by hand: after the upload of step 1, `http://analuciaaos.com/` moves to `https://analuciaaos.com/` by itself. Check it. These are the lines, for reference:
 
 ```
 RewriteEngine On
@@ -59,7 +59,7 @@ RewriteCond %{HTTPS} !=on
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 ```
 
-Then check that `http://analuciaaos.com/` moves to `https://analuciaaos.com/` by itself. If the site stops opening, remove the three lines again: the redirect was added before the certificate was ready.
+If the site ever stops opening, remove these three lines from `.htaccess` (File Manager, select `.htaccess`, **Edit**, save) and tell the director: the certificate may have expired.
 
 ## WhatsApp (switched off until you have a business number)
 

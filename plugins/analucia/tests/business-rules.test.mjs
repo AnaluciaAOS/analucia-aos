@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { businessRulesOf, listDrafts } from '../lib/drafts.mjs';
 import { logPath, readLog } from '../lib/log.mjs';
@@ -21,7 +22,7 @@ delete env.CLAUDE_PROJECT_DIR;
 delete env.CLAUDE_CODE_SESSION_ID;
 const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
 const RULES = ['- For a cost of 8 and a reference price of 20 the price is 22: the reference price plus 10 %.', '- A price never ends below cost plus 25 %: for a cost of 8 the lowest price is 10.'];
-const order = (id, { kind = 'build', rules, extra = [] } = {}) => ['---', `id: ${id}`, `title: Title of ${id}`, `kind: ${kind}`, 'created: 2026-11-16', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', ...(kind === 'build' ? ['replaces: []'] : []), ...extra, '---', '', 'Work.', '', ...(rules === undefined ? [] : ['## Business rules', '', ...rules, '']), '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const order = (id, { kind = 'build', rules, extra = [] } = {}) => ['---', `id: ${id}`, `title: Title of ${id}`, `kind: ${kind}`, 'created: 2026-11-16', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', ...(extra.some((x) => x.startsWith('decision:')) ? [] : ['decision: the owner asked for it']), ...(kind === 'build' ? ['replaces: []'] : []), ...extra, '---', '', 'Work.', '', ...(rules === undefined ? [] : ['## Business rules', '', ...rules, '']), '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const verifyFile = (id) => `${JSON.stringify({ order: id, checks: [{ name: 'c', run: 'exit 0', expect_exit: 0 }] })}\n`;
 
 function project() {
@@ -34,6 +35,7 @@ function project() {
 const draft = (root, id, text) => {
   writeFileSync(join(root, '.analucia', 'drafts', `${id}.md`), text);
   writeFileSync(join(root, '.analucia', 'drafts', `${id}.request.md`), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', `${id}.json`), verifyFile(id));
+  autoDecide(root);
 };
 const owner = (answers) => {
   const lines = [];
@@ -88,7 +90,7 @@ test('aos sign prints every business rule of a draft before the typed confirmati
   assert.match(o.prompts[0].seen, /Business rules of ORD-0001 that you confirm by placing it \(2\):/);
   for (const rule of RULES) assert.ok(o.prompts[0].seen.includes(rule.slice(2)), rule);
   // Recorded in the decision.recorded event of the placement: no extra step, no extra question.
-  const decision = readLog(root).events.find((e) => e.type === 'decision.recorded');
+  const decision = readLog(root).events.find((e) => e.type === 'decision.recorded' && e.actor === 'owner');
   assert.deepEqual([decision.actor, decision.subject], ['owner', 'ORD-0001']);
   assert.equal(decision.payload.text, 'Price the summer stock from the reference price');
   assert.deepEqual(decision.payload.business_rules, RULES.map((x) => x.slice(2)));
@@ -96,23 +98,27 @@ test('aos sign prints every business rule of a draft before the typed confirmati
   assert.equal(aos(root, ['verify-log']).status, 0);
 });
 
-test('rules without a decision line are still recorded; a draft with none shows and records no rule; not confirmed, nothing is recorded', async () => {
+test('a draft without a decision line is refused (ORD-0050 part 2); a draft with none shows and records no rule; not confirmed, nothing is recorded', async () => {
   const root = project();
+  draft(root, 'ORD-0001', order('ORD-0001', { rules: RULES }).replace('decision: the owner asked for it\n', ''));
+  assert.match(listDrafts(root)[0].problems.join('\n'), /E_NO_DECISION .*no "decision:" line/);
+  const no = owner(['PLACE']);
+  assert.deepEqual((await sign(root, no)).placed, [], 'nothing is placed without the owner\'s words');
   draft(root, 'ORD-0001', order('ORD-0001', { rules: RULES }));
   const refused = owner(['no']);
   await sign(root, refused);
   assert.match(refused.prompts[0].seen, /Business rules of ORD-0001/);
-  assert.equal(readLog(root).events.length, 0, 'not confirmed: nothing recorded');
+  assert.deepEqual(readLog(root).events.map((e) => e.type), ['decision.recorded'], 'not confirmed: only the decision recorded before the draft');
   await sign(root, owner(['PLACE']));
-  const d = readLog(root).events.find((e) => e.type === 'decision.recorded');
+  const d = readLog(root).events.find((e) => e.type === 'decision.recorded' && e.actor === 'owner');
   assert.deepEqual(d.payload.business_rules, RULES.map((x) => x.slice(2)));
-  assert.match(d.payload.text, /Title of ORD-0001/, 'without a decision line the title of the order stands for it');
+  assert.equal(d.payload.text, 'the owner asked for it');
   const none = project();
   draft(none, 'ORD-0001', order('ORD-0001', { rules: ['- none'] }));
   const o = owner(['PLACE']);
   await sign(none, o);
   assert.doesNotMatch(o.prompts[0].seen, /Business rules of/);
-  assert.equal(readLog(none).events.some((e) => e.type === 'decision.recorded'), false);
+  assert.equal(readLog(none).events.some((e) => e.type === 'decision.recorded' && e.payload.business_rules), false);
 });
 
 test('the director entrypoint says where a rule of the business enters an order', () => {

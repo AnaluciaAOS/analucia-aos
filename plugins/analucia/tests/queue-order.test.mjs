@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { placeDrafts } from '../lib/drafts.mjs';
 import { logPath, readLog } from '../lib/log.mjs';
@@ -28,9 +29,10 @@ function project() {
 }
 const topicDraft = (root, topic) => {
   const d = join(root, '.analucia', 'drafts');
-  writeFileSync(join(d, `draft-${topic}.md`), ['---', 'id: {id}', `title: Title of ${topic}`, 'kind: fix', 'created: 2026-11-22', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n'));
+  writeFileSync(join(d, `draft-${topic}.md`), ['---', 'id: {id}', `title: Title of ${topic}`, 'kind: fix', 'created: 2026-11-22', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', 'decision: the owner asked for it', '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n'));
   writeFileSync(join(d, `draft-${topic}.json`), `${JSON.stringify({ order: '{id}', checks: [{ name: 'c', run: 'exit 0', expect_exit: 0 }] })}\n`);
   writeFileSync(join(d, `draft-${topic}.request.md`), '- a point => the draft\n');
+  autoDecide(root);
 };
 // Three orders placed in this order: DEMO-0001 (a), DEMO-0002 (b), DEMO-0003 (c).
 function three() {

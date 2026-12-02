@@ -32,18 +32,18 @@ const title = (r) => (r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput 
 
 test('the name: EJECUTOR <project code or folder name>, DIRECTOR for a session that declared that role', () => {
   const coded = project({ code: 'SHOP' });
-  assert.equal(sessionName(coded, 's1'), 'EJECUTOR SHOP');
+  assert.equal(sessionName(coded, 's1'), 'SHOP (sin rol)'); // ORD-0050 part 7: no role is assumed
   const plain = project();
-  assert.equal(sessionName(plain, 's1'), `EJECUTOR ${basename(plain)}`);
+  assert.equal(sessionName(plain, 's1'), `${basename(plain)} (sin rol)`);
   // The role is declared with the session id the agent's shell carries (CLAUDE_CODE_SESSION_ID).
   const r = aos(coded, ['role', 'declare', 'director', '--scope', '.analucia/drafts/**'], { ...baseEnv, CLAUDE_CODE_SESSION_ID: 's1' });
   assert.equal(r.status, 0, r.stderr);
   const declared = readLog(coded).events.at(-1);
   assert.deepEqual([declared.type, declared.actor, declared.agent.session], ['role.declared', 'director', 's1']);
   assert.equal(sessionName(coded, 's1'), 'DIRECTOR SHOP'); // ORD-0043 part 10: the name carries the project
-  assert.equal(sessionName(coded, 's2'), 'EJECUTOR SHOP', 'another session keeps its own role');
-  assert.equal(sessionName(coded, null), 'EJECUTOR SHOP');
-  assert.ok(isOwnName(coded, 'DIRECTOR') && isOwnName(coded, 'EJECUTOR SHOP'));
+  assert.equal(sessionName(coded, 's2'), 'SHOP (sin rol)', 'another session keeps its own role (none)');
+  assert.equal(sessionName(coded, null), 'SHOP (sin rol)');
+  assert.ok(isOwnName(coded, 'DIRECTOR') && isOwnName(coded, 'EJECUTOR SHOP') && isOwnName(coded, 'SHOP (sin rol)'));
   for (const byHand of ['My refactor', 'EJECUTOR', 'EJECUTOR LOOP SHOP', 'EJECUTOR OTHER', 'DT pricing']) assert.equal(isOwnName(coded, byHand), false, byHand);
 });
 
@@ -63,15 +63,15 @@ test('the hook: at session start it sets the title; at a later prompt it renames
   const root = project({ code: 'SHOP' });
   const start = hook(root, { hook_event_name: 'SessionStart', session_id: 's1', source: 'startup' });
   assert.equal(start.status, 0, start.stderr);
-  assert.deepEqual(title(start), { hookEventName: 'SessionStart', sessionTitle: 'EJECUTOR SHOP' });
+  assert.deepEqual(title(start), { hookEventName: 'SessionStart', sessionTitle: 'SHOP (sin rol)' });
   assert.equal(start.stdout.trim().split('\n').length, 1, 'one line of JSON, nothing else');
   // Next prompt, same title: silent.
-  const same = hook(root, { hook_event_name: 'UserPromptSubmit', session_id: 's1', session_title: 'EJECUTOR SHOP', prompt: 'x' });
+  const same = hook(root, { hook_event_name: 'UserPromptSubmit', session_id: 's1', session_title: 'SHOP (sin rol)', prompt: 'x' });
   assert.equal(same.stdout, '');
   assert.equal(same.status, 0);
   // The session declares director; at the next prompt it is renamed.
   assert.equal(aos(root, ['role', 'declare', 'director', '--scope', '.analucia/drafts/**'], { ...baseEnv, CLAUDE_CODE_SESSION_ID: 's1' }).status, 0);
-  const later = hook(root, { hook_event_name: 'UserPromptSubmit', session_id: 's1', session_title: 'EJECUTOR SHOP', prompt: 'x' });
+  const later = hook(root, { hook_event_name: 'UserPromptSubmit', session_id: 's1', session_title: 'SHOP (sin rol)', prompt: 'x' });
   assert.deepEqual(title(later), { hookEventName: 'UserPromptSubmit', sessionTitle: 'DIRECTOR SHOP' });
   // A session the owner named by hand keeps its name, at start (a resume) and at a prompt.
   for (const input of [{ hook_event_name: 'SessionStart', source: 'resume' }, { hook_event_name: 'UserPromptSubmit', prompt: 'x' }]) {
@@ -101,7 +101,7 @@ test('the first lines a session prints also say the name, and the naming rule of
   const r = spawnSync(process.execPath, [AOS, 'hook', 'session-start'], { encoding: 'utf8', cwd: root, env: baseEnv, input: JSON.stringify({ cwd: root, session_id: 's1', source: 'startup' }) });
   const lines = r.stdout.split('\n');
   assert.match(lines[0], /^Status: /);
-  assert.equal(lines[3], 'Session name: EJECUTOR SHOP (the plugin sets it; if this window shows another name, rename it to this one)');
+  assert.equal(lines[3], 'Session name: SHOP (sin rol) (the plugin sets it; if this window shows another name, rename it to this one)');
   const entry = readFileSync(join(PLUGIN, 'templates', 'director-entry.md'), 'utf8');
   assert.match(entry, /role declare director/);
   assert.match(entry, /DIRECTOR/);

@@ -74,9 +74,10 @@ test('aos status --metric shows it next to the minutes and the owner steps of ea
   const lines = r.stdout.trimEnd().split('\n');
   assert.equal(lines[0], 'ORD-0001: 10 min from the decision to the first run; 0 owner step(s) in between (target 1)');
   assert.equal(lines[1], '  work recorded: 1 session(s), 1 run(s), 90 min in finished runs; tokens: not known (a hook receives no token or cost figure)');
-  assert.match(lines[2], /^ {2}measures: human touches 0 [(]target 2[)] · active minutes [0-9]/); // ORD-0046 part 6
-  assert.equal(lines[3], 'ORD-0002: no decision was recorded for this order');
-  assert.equal(lines[4], '  work recorded: 0 session(s), 0 run(s), 0 min in finished runs; tokens: not known (a hook receives no token or cost figure)');
+  assert.match(lines[2], /^ {2}measures: human touches 1 [(]target 2[)] · active minutes [0-9]/); // ORD-0046 part 6; ORD-0052 part 3: the run's click is a touch
+  assert.equal(lines[3], '  ORD-0001: 1 touches (target 2): ask 0, sign 0, run clicks 1, corrections 0'); // ORD-0052 part 3: the kinds
+  assert.equal(lines[4], 'ORD-0002: no decision was recorded for this order');
+  assert.equal(lines[5], '  work recorded: 0 session(s), 0 run(s), 0 min in finished runs; tokens: not known (a hook receives no token or cost figure)');
   assert.match(lines.at(-1), /^OK: 1 of 2 order\(s\) have a recorded decision$/);
   // The detail of one order shows it too.
   assert.match(aos(root, ['status', 'ORD-0001']).stdout, /^ {2}work recorded: 1 session\(s\), 1 run\(s\), 90 min/m);

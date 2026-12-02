@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { recordDecision } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { listDrafts } from '../lib/drafts.mjs';
 import { appendEvent, logPath } from '../lib/log.mjs';
@@ -20,7 +21,7 @@ delete env.CLAUDE_PROJECT_DIR;
 delete env.CLAUDE_CODE_SESSION_ID;
 const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
-const order = (id, { kind = 'build', extra = [], rules = true } = {}) => ['---', `id: ${id}`, `title: Title of ${id}`, `kind: ${kind}`, 'created: 2026-11-16', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', ...extra, '---', '', 'Work.', '', ...(rules ? ['## Business rules', '', '- none', ''] : []), '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const order = (id, { kind = 'build', extra = [], rules = true } = {}) => ['---', `id: ${id}`, `title: Title of ${id}`, `kind: ${kind}`, 'created: 2026-11-16', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', 'decision: the owner asked for it', ...extra, '---', '', 'Work.', '', ...(rules ? ['## Business rules', '', '- none', ''] : []), '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const verifyFile = (id) => `${JSON.stringify({ order: id, checks: [{ name: 'c', run: 'exit 0', expect_exit: 0 }] })}\n`;
 const write = (root, rel, text = 'x\n') => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
 
@@ -28,7 +29,7 @@ function project() {
   const root = mkdtempSync(join(tmpdir(), 'aos-replaces-'));
   for (const d of ['orders', 'verify', 'drafts']) mkdirSync(join(root, '.analucia', d), { recursive: true });
   writeFileSync(join(root, '.analucia', 'project.json'), '{"wip_limit":1,"locale":"en"}\n');
-  writeFileSync(logPath(root), '');
+  writeFileSync(logPath(root), ''); recordDecision(root);
   write(root, 'src/pages/old-prices.js');
   write(root, 'src/pages/old-stock.js');
   write(root, 'src/legacy/report/a.js');

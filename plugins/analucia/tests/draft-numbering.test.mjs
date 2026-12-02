@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
 import { decisionMatches, dispatch } from '../lib/dispatch.mjs';
 import { listDrafts, placeDrafts } from '../lib/drafts.mjs';
@@ -23,14 +24,15 @@ function project(code = 'DEMO') {
   writeFileSync(logPath(root), '');
   return root;
 }
-const orderText = (id, title, extra = []) => ['---', `id: ${id}`, `title: ${title}`, 'kind: fix', 'created: 2026-11-22', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', ...extra, '---', '', `Evidence goes to .analucia/evidence/${id}/report.md on branch ord-${id}.`, '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const orderText = (id, title, extra = []) => ['---', `id: ${id}`, `title: ${title}`, 'kind: fix', 'created: 2026-11-22', 'budget_max_minutes: 30', 'budget_max_attempts: 3', 'risk: low', 'cost_effect: none', ...(extra.some((x) => x.startsWith('decision:')) ? [] : ['decision: the owner asked for it']), ...extra, '---', '', `Evidence goes to .analucia/evidence/${id}/report.md on branch ord-${id}.`, '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const verifyText = (id) => `${JSON.stringify({ order: id, checks: [{ name: 'the check', run: 'exit 0', expect_exit: 0 }] }, null, 2)}\n`;
 // A draft named by topic: `{id}` stands wherever the order needs its own ID.
-function topicDraft(root, topic, { title = `Title of ${topic}`, extra = [] } = {}) {
+function topicDraft(root, topic, { title = `Title of ${topic}`, extra = [], decide = true } = {}) {
   const d = join(root, '.analucia', 'drafts');
   writeFileSync(join(d, `draft-${topic}.md`), orderText('{id}', title, extra));
   writeFileSync(join(d, `draft-${topic}.json`), verifyText('{id}'));
   writeFileSync(join(d, `draft-${topic}.request.md`), '- a point of the request => the draft\n');
+  if (decide) autoDecide(root);
 }
 const events = (root) => readLog(root).events;
 const read = (root, rel) => readFileSync(join(root, rel), 'utf8');
@@ -98,6 +100,7 @@ test('an old name keeps working: a draft named CODE-NNNN is placed as it is, wit
   writeFileSync(join(d, 'DEMO-0005.md'), orderText('DEMO-0005', 'old way'));
   writeFileSync(join(d, 'DEMO-0005.json'), verifyText('DEMO-0005'));
   writeFileSync(join(d, 'DEMO-0005.request.md'), '- a => b\n');
+  autoDecide(root);
   const [one] = listDrafts(root);
   assert.equal(one.ok, true, one.problems.join('\n'));
   assert.match(one.warnings[0], /by its topic/);
@@ -110,8 +113,8 @@ test('an old name keeps working: a draft named CODE-NNNN is placed as it is, wit
 test('a decision recorded by topic is linked to the ID at placement, and the dispatcher places the draft on it', () => {
   const root = project();
   const TEXT = 'Owner approved: do the sample order';
-  topicDraft(root, 'sample', { extra: [`decision: ${TEXT}`] });
-  assert.equal(dispatch(root, { dryRun: true }).stopped, 'owner', 'no decision yet: the owner decides');
+  topicDraft(root, 'sample', { extra: [`decision: ${TEXT}`], decide: false });
+  assert.equal(dispatch(root, { dryRun: true }).stopped, 'idle', 'no decision recorded yet: the draft is not ready, the director records it');
   const rec = aos(root, ['decision', 'record', '--draft', 'sample', '--text', TEXT]);
   assert.equal(rec.status, 0, rec.stderr);
   assert.match(rec.stdout, /draft sample/);

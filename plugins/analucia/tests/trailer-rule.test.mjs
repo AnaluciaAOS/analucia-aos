@@ -207,6 +207,6 @@ test('a project that is not a git repository, or has no remote the guard judges,
 
 test('the verify templates use the command, and the director entrypoint says so', () => {
   const tpl = (f) => readFileSync(fileURLToPath(new URL(`../templates/${f}`, import.meta.url)), 'utf8');
-  assert.match(tpl('verify-file.example.json'), /aos\.mjs trailer check ORD-NNNN --from /);
+  assert.match(tpl('verify-file.example.json'), /aos\.mjs check trailer ORD-NNNN --from /); // the library name (ORD-0051 part 1 item 4)
   assert.match(tpl('director-entry.md'), /aos trailer check <ID> --from <commit>/);
 });

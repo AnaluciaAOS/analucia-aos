@@ -15,12 +15,13 @@ import { hashLF } from '../lib/lock.mjs';
 import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { sign } from '../lib/sign.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 delete env.CLAUDE_PROJECT_DIR;
 delete env.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env });
+const aos = (root, args) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
 const rev = (cwd, ref) => git(cwd, 'rev-parse', ref).stdout.trim();
 const branch = (cwd) => git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
@@ -99,7 +100,7 @@ test('after signing on a branch, the typed word takes it to main: fast-forward o
   assert.match(o.prompts[1], /Type MERGE/);
   // Done: on main, main is the signed commit, the remote too, and no merge commit anywhere.
   assert.deepEqual(r.merged, { offered: true, done: true, branch: 'work', into: 'main', commits: 2 });
-  assert.equal(branch(root), 'main');
+  assert.equal(branch(root), 'work'); // ORD-0051 part 5: main moves by reference; the folder stays where it was
   assert.notEqual(rev(root, 'main'), mainBefore);
   assert.equal(rev(root, 'main'), rev(root, 'work'));
   assert.equal(rev(bare, 'main'), rev(root, 'work'));
@@ -109,13 +110,14 @@ test('after signing on a branch, the typed word takes it to main: fast-forward o
 });
 
 test('without the typed word nothing moves: the branch, main and the remote stay as they were', async () => {
-  for (const typed of ['', 'yes', 'merge', 'CLOSE']) {
+  for (const typed of ['', 'yes', 'CLOSE']) { // 'merge' in lower case is a word now (ORD-0051 part 5 item 7)
     const { root, bare, id } = delivered();
     const mainBefore = rev(root, 'main');
     const o = owner(['CLOSE', typed]);
     const r = await sign(root, o);
     assert.deepEqual(r.signed, [id], typed);
-    assert.deepEqual(r.merged, { offered: true, done: false, branch: 'work', into: 'main', commits: 2 }, typed);
+    // ORD-0056 part 3: a step left (an empty Enter or another word) is now marked `skipped`, so FIRMAR never ends in a plain OK.
+    assert.deepEqual(r.merged, { offered: true, done: false, branch: 'work', into: 'main', commits: 2, skipped: true }, typed);
     assert.equal(branch(root), 'work', typed);
     assert.equal(rev(root, 'main'), mainBefore, typed);
     assert.equal(rev(bare, 'main'), mainBefore, typed);
@@ -127,8 +129,8 @@ test('when a fast-forward is not possible it changes nothing and says so in one 
   const { root, bare, id } = delivered();
   // main moved on its own: the branch no longer contains it.
   git(root, 'switch', '-q', 'main');
-  writeFileSync(join(root, 'other.txt'), 'x\n');
-  git(root, 'add', 'other.txt');
+  writeFileSync(join(root, 'work.txt'), 'main wrote the same file\n'); // overlaps the order's file: not brought up to date by itself
+  git(root, 'add', 'work.txt');
   git(root, 'commit', '-q', '-m', 'another change on main');
   git(root, 'push', '-q', 'origin', 'main');
   git(root, 'switch', '-q', 'work');
@@ -177,19 +179,15 @@ test('it is not offered on the default branch, when nothing was closed, or when 
   assert.equal(branch(agent.root), 'work');
 });
 
-test('if the switch fails nothing further changes, and one line says so', async () => {
+test('a loose change in the folder no longer stops the step: main moves by reference and the edit is untouched', async () => {
   const { root, bare, id } = delivered();
-  // work.txt exists on the branch only; with an uncommitted edit of it, git refuses to leave the branch.
   writeFileSync(join(root, 'work.txt'), 'edited and not committed\n');
-  const mainBefore = rev(root, 'main');
   const o = owner(['CLOSE', 'MERGE']);
   const r = await sign(root, o);
   assert.deepEqual(r.signed, [id]);
-  assert.equal(r.merged.done, false);
+  assert.equal(r.merged.done, true);
   assert.equal(branch(root), 'work');
-  assert.equal(rev(root, 'main'), mainBefore);
-  assert.equal(rev(bare, 'main'), mainBefore);
-  assert.equal(o.lines.filter((l) => /The step to main was not made/.test(l)).length, 1);
+  assert.equal(rev(bare, 'main'), rev(root, 'work'));
   assert.equal(readFileSync(join(root, 'work.txt'), 'utf8'), 'edited and not committed\n', 'the uncommitted edit is untouched');
 });
 
@@ -217,11 +215,57 @@ test('merge after close: offered right after CLOSE in every set-up, as a fast-fo
     if (r.merged?.offered) offered += 1;
     assert.equal(r.merged?.done, true, `${name}: ${o.lines.join(' | ')}`);
     assert.equal(r.merged.into, trunk, name);
-    assert.equal(branch(root), trunk, name);
+    assert.equal(branch(root), 'work', name);
     assert.equal(rev(root, trunk), rev(root, 'work'), `${name}: the trunk is the signed commit`);
     assert.equal(rev(bare, trunk), rev(root, 'work'), `${name}: pushed`);
     assert.equal(git(root, 'rev-list', '--count', '--merges', trunk).stdout.trim(), '0', `${name}: no merge commit`);
     assert.match(o.lines.join('\n'), /now holds the signed work/, name);
   }
   assert.equal(offered, SETUPS.length, `Merge after close: offered in ${offered} of ${SETUPS.length} set-ups`);
+});
+
+// ORD-0055 part 1 item 5: one word per decision. On a branch that is not the default one, the word MERGE (UNIR) typed at
+// the closing question closes and takes the step to main; the step keeps every check it had, and its question is shown.
+test('ORD-0055: MERGE typed at the closing question closes and steps to main in one word; CLOSE alone asks as before', async () => {
+  const { root, bare, id } = delivered();
+  const o = owner(['unir']);
+  const r = await sign(root, o);
+  assert.deepEqual(r.signed, [id]);
+  assert.equal(o.prompts.length, 1, 'one question, one typed word');
+  assert.match(o.prompts[0], /Type CLOSE to sign ORD-0001, or MERGE .*\(main\)/);
+  assert.deepEqual(r.merged, { offered: true, done: true, branch: 'work', into: 'main', commits: 2 });
+  assert.equal(rev(bare, 'main'), rev(root, 'work'));
+  assert.equal(git(root, 'rev-list', '--count', '--merges', 'main').stdout.trim(), '0');
+  assert.ok(o.lines.some((l) => /fast-forward/.test(l) && /unir$/.test(l)), 'the question of the step is shown with the word he typed');
+  assert.equal(stateOf(root, id), 'closed');
+});
+
+test('ORD-0055: on the default branch the closing question offers no MERGE, and MERGE there closes nothing', async () => {
+  const { root, id } = delivered({ remote: false });
+  git(root, 'switch', '-q', 'main');
+  git(root, 'merge', '-q', '--ff-only', 'work');
+  const o = owner(['MERGE']);
+  await assert.rejects(sign(root, o), (x) => x.code === 'E_NOT_CONFIRMED');
+  assert.doesNotMatch(o.prompts[0], /MERGE/);
+  assert.notEqual(stateOf(root, id), 'closed');
+});
+
+test('ORD-0055: when the step cannot be a fast-forward, MERGE at the closing question still closes and the refusal is the same line', async () => {
+  const { root, bare, id } = delivered();
+  // main moves on the remote with a change the work branch does not have, on a file both changed
+  const other = mkdtempSync(join(tmpdir(), 'aos-merge-other-'));
+  git(other, 'clone', '-q', bare, '.');
+  git(other, 'config', 'user.name', 't');
+  git(other, 'config', 'user.email', 't@example.com');
+  writeFileSync(join(other, 'work.txt'), 'other\n');
+  git(other, 'add', '-A');
+  git(other, 'commit', '-q', '-m', 'other\n\nAnalucia-Order: ORD-0001');
+  assert.equal(git(other, 'push', '-q', '--no-verify', 'origin', 'HEAD:main').status, 0);
+  const mainBefore = rev(bare, 'main');
+  const o = owner(['MERGE']);
+  const r = await sign(root, o);
+  assert.deepEqual(r.signed, [id]);
+  assert.equal(r.merged.done, false);
+  assert.equal(rev(bare, 'main'), mainBefore, 'main is not touched');
+  assert.match(o.lines.join('\n'), /fast-forward is not possible/);
 });

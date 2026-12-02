@@ -102,6 +102,53 @@ export function profileRules(_profile = 'medium', extraDeny = [], protectedBranc
     deny: [...PROFILE.deny, ...pushDeny(protectedBranches), ...extraDeny.flatMap((p) => [`Read(${p})`, `Edit(${p})`])],
   };
 }
+// ORD-0051 part 1 item 6c: whether a shell command meets a deny rule of the profile, by the same list the profile is
+// written from. A rule `Bash(git push * main)` is a wildcard on the whole command; a trailing " *" also matches the bare
+// command. Returns the rules met ("git push * main"), each once.
+const ruleRe = (pat) => {
+  const bare = pat.endsWith(' *') ? pat.slice(0, -2) : null;
+  const esc = (s) => s.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '.*');
+  return new RegExp(`^(?:${esc(pat)}${bare ? `|${esc(bare)}` : ''})$`, 'i');
+};
+export function denyMet(command, protected_ = DEFAULT_PROTECTED, extraDeny = []) {
+  const shell = [...new Set(profileRules('medium', extraDeny, protected_).deny.filter((r) => /^(?:Bash|PowerShell)\(/.test(r)).map((r) => r.replace(/^(?:Bash|PowerShell)\((.*)\)$/, '$1')))];
+  const parts = String(command).split(/&&|\|\||;|\n/).map((s) => s.trim().replace(/^[$>]\s*/, '')).filter(Boolean);
+  return [...new Set(parts.flatMap((p) => shell.filter((r) => ruleRe(r).test(p))))];
+}
+// ORD-0061 part 1: the profile really in force. The `Bash(...)` / `PowerShell(...)` rules of `deny` and `ask` in the two
+// settings files of the project, read only. A missing or unreadable file gives no rules.
+const shellRules = (list) => (Array.isArray(list) ? list : []).filter((r) => typeof r === 'string')
+  .map((r) => /^(?:Bash|PowerShell)\((.*)\)$/.exec(r)?.[1]).filter((r) => typeof r === 'string' && r.length > 0);
+export function effectiveRules(root) {
+  const out = { deny: [], ask: [] };
+  for (const rel of [SETTINGS_REL, LOCAL_SETTINGS_REL]) {
+    let permissions = null;
+    try { permissions = JSON.parse(readFileSync(join(root, rel), 'utf8'))?.permissions; } catch { /* no file, or unreadable: no rules */ }
+    if (!permissions || typeof permissions !== 'object') continue;
+    for (const k of ['deny', 'ask']) out[k] = [...new Set([...out[k], ...shellRules(permissions[k])])];
+  }
+  return out;
+}
+// The rules of `rules` ({ deny, ask } from effectiveRules) that a shell command meets: [{ rule, kind: 'deny' | 'ask' }].
+export function profileMet(command, rules) {
+  const parts = String(command).split(/&&|\|\||;|\n/).map((s) => s.trim().replace(/^[$>]\s*/, '')).filter(Boolean);
+  const out = [];
+  for (const kind of ['deny', 'ask']) {
+    for (const rule of rules?.[kind] ?? []) {
+      if (parts.some((p) => ruleRe(rule).test(p)) && !out.some((o) => o.rule === rule)) out.push({ rule, kind });
+    }
+  }
+  return out;
+}
+// The allowed way, when the library knows one, for a command that met a deny rule.
+export function allowedWay(rule) {
+  if (/^git push /.test(rule) && /(main|master)/.test(rule)) return 'push a release branch (aos release push: release-<version>) and let the owner merge it at the public repository';
+  if (/^git push /.test(rule)) return 'push the order branch without force: git push -u origin <branch>';
+  if (/^git reset --hard/.test(rule)) return 'git reset -q (keeps the files) or git checkout -- <file>';
+  if (/rm |Remove-Item|rd |rmdir|del /.test(rule)) return 'leave the folder as it is and list it for the owner to delete';
+  return null;
+}
+
 // Every rule a profile can add: writing the profile removes the old profiles' rules instead of piling them up.
 const OWNED = new Set([...PROFILE.allow, ...PROFILE.deny, ...pushDeny(), ...LEGACY]);
 

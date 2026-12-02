@@ -14,12 +14,13 @@ import { blockTemplate } from '../lib/guards.mjs';
 import { hashLF } from '../lib/lock.mjs';
 import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 import { replay } from '../lib/state.mjs';
+import { alignOutcome } from './outcome-align.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const baseEnv = { ...process.env };
 delete baseEnv.CLAUDE_PROJECT_DIR;
 delete baseEnv.CLAUDE_CODE_SESSION_ID;
-const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
+const aos = (root, args, session) => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input: '', env: session ? { ...baseEnv, CLAUDE_CODE_SESSION_ID: session } : baseEnv });
 const CMD = `node "${AOS_BIN}"`;
 const next = (root) => {
   const r = aos(root, ['next']);

@@ -9,9 +9,10 @@
 // reason of their own text. A check that fails on the tree now is shown, not condemned: most checks of an order
 // fail until the work is done; a failing `preflight` check is a problem, because it must pass on the untouched tree.
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { ID_PLACEHOLDER, isTopicDraft, listDrafts, nextOrderId } from './drafts.mjs';
+import { plannedChanges } from './order-linter.mjs';
 import { findBash } from './lifecycle.mjs';
 
 const NEEDS_ORDER = [
@@ -30,6 +31,21 @@ export function grepPatterns(run) {
 }
 
 const sh = (bash, args, opts = {}) => spawnSync(bash, args, { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, ...opts });
+
+// A scratch clone of the project (its committed tree), next to it so that `../` paths resolve the same, with the order's
+// planned changes applied: the paths it removes are gone, the paths it makes exist. Returns { dir, remove() }.
+function afterTree(root, planned) {
+  const dir = join(dirname(resolve(root)), `.aos-after-${process.pid}-${Date.now()}`);
+  const clone = spawnSync('git', ['clone', '-q', '--local', '--no-hardlinks', resolve(root), dir], { encoding: 'utf8' });
+  if (clone.status !== 0) { rmSync(dir, { recursive: true, force: true }); return null; } // not a git project: nothing to prove on
+  for (const x of planned.remove) rmSync(join(dir, x), { recursive: true, force: true });
+  for (const x of planned.create) {
+    if (existsSync(join(dir, x))) continue;
+    mkdirSync(dirname(join(dir, x)), { recursive: true });
+    writeFileSync(join(dir, x), '');
+  }
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
 
 // The draft the director names: its ID, its topic, or `draft-<topic>`.
 export function findDraft(root, key) {
@@ -77,6 +93,29 @@ export function tryDraft(root, key, { run = true, timeout = 60000 } = {}) {
       const last = `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').at(-1) ?? '';
       add('fail', `exit ${r.status}, expected ${expect}${last ? ` (${last.slice(0, 120)})` : ''}`);
       if (c.section === 'preflight') problems.push(`preflight "${name}" fails on the real tree (a preflight check must pass on the untouched tree): exit ${r.status}, expected ${expect}`);
+    }
+  }
+  // ORD-0051 part 1 item 6 (d): each preflight check must also hold on a tree where the order's work is done, so the
+  // first run's work can never stop `aos run start` of the second run.
+  const pre = results.filter((x) => x.section === 'preflight' && x.status === 'pass');
+  if (run && pre.length) {
+    let planned = { remove: [], create: [] };
+    try { planned = plannedChanges(sub(readFileSync(join(root, draft.order), 'utf8'))); } catch { /* no order text: nothing is planned */ }
+    if (planned.remove.length || planned.create.length) {
+      const after = afterTree(root, planned);
+      if (after) try {
+        for (const x of pre) {
+          const c = (file.preflight ?? []).find((y) => String(y?.name) === x.name);
+          const r = sh(bash, ['-c', String(c?.run ?? '')], { cwd: after.dir, timeout, maxBuffer: 16 * 1024 * 1024 });
+          const expect = Number.isInteger(c?.expect_exit) ? c.expect_exit : 0;
+          if (r.status === expect) x.why += '; also holds where the order\'s work is done';
+          else {
+            x.status = 'own';
+            x.why = `it holds now but not on a tree where the order's work is done (exit ${r.status}, expected ${expect}): a second run would be stopped by the first run's work; make it accept both states (before || after)`;
+            problems.push(`preflight "${x.name}": ${x.why}`);
+          }
+        }
+      } finally { after.remove(); }
     }
   }
   // the report_lines patterns are JavaScript regular expressions

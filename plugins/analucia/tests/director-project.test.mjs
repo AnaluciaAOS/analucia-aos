@@ -34,7 +34,7 @@ test('the name carries the project: DIRECTOR <project code or folder name>', () 
   declare(coded, 's1');
   assert.equal(directorName(coded), 'DIRECTOR SHOP');
   assert.equal(sessionName(coded, 's1'), 'DIRECTOR SHOP');
-  assert.equal(sessionName(coded, 's2'), 'EJECUTOR SHOP');
+  assert.equal(sessionName(coded, 's2'), 'SHOP (sin rol)'); // ORD-0050 part 7: no role is assumed
   const plain = project();
   declare(plain, 's1');
   assert.equal(sessionName(plain, 's1'), `DIRECTOR ${basename(plain)}`);

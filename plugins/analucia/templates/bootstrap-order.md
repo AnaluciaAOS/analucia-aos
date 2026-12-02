@@ -7,11 +7,12 @@ budget_max_minutes: 60
 budget_max_attempts: 2
 risk: medium
 cost_effect: none
+decision: The owner started the project with aos init and asked to bring the commits that predate the Loop under an order
 ---
 
 # ORD-0001 — First order of a project that already runs
 
-**Role:** `executor`. This order was written by `aos init` (the bootstrap template of the plugin) because the project had commits before the Loop started. The owner placed it with `aos sign`.
+**Role:** `executor`. This order is one run. It was written by `aos init` (the bootstrap template of the plugin) because the project had commits before the Loop started. The owner placed it with `aos sign`.
 
 **Why.** The push guard refuses every pushed commit that changes code and has no `Analucia-Order: ORD-NNNN` trailer. The commits made before the Loop have none, so the first push would be refused. This order brings them under an order once, and proves that the guard lets the project through.
 

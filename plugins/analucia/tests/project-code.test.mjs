@@ -9,7 +9,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { autoDecide } from './decision-helper.mjs';
 import { fileURLToPath } from 'node:url';
+import { alignOutcome } from './outcome-align.mjs';
 
 const CONFIG = mkdtempSync(join(tmpdir(), 'aos-code-cfg-'));
 // Test files may share one process: every test that reaches the list of codes points at this scratch folder first.
@@ -30,10 +32,10 @@ const { wizard, WIZARD } = await import('../lib/wizard.mjs');
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-const aos = (root, args, input = '') => spawnSync(process.execPath, [AOS, ...args, '--root', root], { encoding: 'utf8', input, env });
+const aos = (root, args, input = '') => spawnSync(process.execPath, [AOS, ...alignOutcome(root, args), '--root', root], { encoding: 'utf8', input, env });
 const git = (cwd, ...args) => spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' });
 
-const order = (id, extra = []) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', ...extra, '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
+const order = (id, extra = []) => ['---', `id: ${id}`, `title: Title of ${id}`, 'kind: fix', 'created: 2026-11-14', 'budget_max_minutes: 30', 'budget_max_attempts: 2', 'risk: low', 'cost_effect: none', 'decision: the owner asked for it', ...extra, '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n');
 const verifyFile = (id, run = 'exit 0') => `${JSON.stringify({ order: id, checks: [{ name: 'the check', run, expect_exit: 0 }] }, null, 2)}\n`;
 const ask = (id) => ['---', `id: ${id}`, 'title: Which colour', 'kind: decide', 'created: 2026-11-14', 'recommendation: approve', '---', '', 'Blue or green?', ''].join('\n');
 
@@ -72,6 +74,7 @@ const setCode = (root, code) => {
 const draft = (root, id, { md = order(id), json = verifyFile(id) } = {}) => {
   if (md !== null) writeFileSync(join(root, '.analucia', 'drafts', `${id}.md`), md);
   if (json !== null) writeFileSync(join(root, '.analucia', 'drafts', `${id}.request.md`), '- a point of the request => the draft'), writeFileSync(join(root, '.analucia', 'drafts', `${id}.json`), json);
+  autoDecide(root);
 };
 const owner = (answers) => {
   const lines = [];

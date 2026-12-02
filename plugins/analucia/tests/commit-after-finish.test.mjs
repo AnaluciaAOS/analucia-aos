@@ -3,7 +3,7 @@
 // owner's sign-off commit and commits that touch only owner and director paths are not affected.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -107,10 +107,8 @@ test('the owner sign-off commit and commits that touch only owner and director p
   assert.match(push(root).stderr, /E_NO_ORDER_TRAILER/);
 });
 
-test('the rules block says it: after run finish you commit nothing', () => {
-  const line = blockTemplate().split('\n').find((l) => /After `?aos run finish`?|After `run finish`/.test(l));
-  assert.ok(line, 'one line in the rules block');
-  assert.match(line, /commit nothing/);
-  assert.match(line, /report/);
-  assert.match(line, /pending/);
+test('the rule moved out of the rules block (ORD-0050 part 1): RULES-DETAIL keeps it, the push guard still enforces it', () => {
+  assert.ok(!blockTemplate().includes('you commit nothing'), 'the block no longer carries the sentence');
+  const detail = readFileSync(fileURLToPath(new URL('../docs/RULES-DETAIL.md', import.meta.url)), 'utf8');
+  assert.match(detail, /After `run finish` an executor still commits nothing: what it finds goes to the report as pending/);
 });
