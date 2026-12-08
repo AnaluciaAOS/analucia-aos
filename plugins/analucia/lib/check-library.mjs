@@ -5,8 +5,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { watchSuite } from './background.mjs';
 import { liveCheck } from './live-check.mjs';
-import { runProjectTests, compareTests, baselineRel, recordSuiteCall } from './not-worse.mjs';
+import { runProjectTests, compareTests, baselineRel, recordSuiteCall, writeSuiteLog } from './not-worse.mjs';
 import { durationLines } from './check-limit.mjs';
 import { smokeCheck } from './smoke-check.mjs';
 import { textCheck } from './text-check.mjs';
@@ -174,22 +175,31 @@ function checkReportSection({ root, args: [file, heading], opts }) {
 function checkSuite({ root, args: [id], opts }) {
   if (!id) return usage('suite <order ID>');
   let run;
-  try { run = runProjectTests(root); } catch (x) { return nothing(`the project's tests wrote no result (${x.message})`, 'executor', 'make the project test command run and write its result'); }
+  const suiteEnded = watchSuite(root, id); // ORD-0071 part 3 (OBS-283): a background call says its own end
+  try { run = runProjectTests(root); } catch (x) {
+    if (x.output !== undefined) writeSuiteLog(root, id, x.output);
+    return nothing(`the project's tests wrote no result (${x.message})`, 'executor', 'make the project test command run and write its result');
+  } finally {
+    suiteEnded();
+  }
   if (!run.ran) return nothing('the project tests ran no test');
   const failing = Object.entries(run.tests).filter(([, s]) => s === 'fail').map(([n]) => n);
-  const lines = [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...durationLines(run.ms, run.slowest ?? [])];
+  // ORD-0067 part 2: the whole output goes to a file; what is printed is a short summary and at most 20 failing names.
+  const log = writeSuiteLog(root, id, run.output);
+  const lines = [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...durationLines(run.ms, run.slowest ?? []), `suite: whole output in ${log}`];
+  const named = (label, names) => [...names.slice(0, SUITE_NAMES).map((n) => `  ${label}: ${n}`), ...(names.length > SUITE_NAMES ? [`  and ${names.length - SUITE_NAMES} more in ${log}`] : [])];
   recordSuiteCall(root, id, run); // ORD-0060: a report may only state the total of a call that is recorded
   const file = join(root, baselineRel(id));
   if (existsSync(file)) {
     const before = JSON.parse(readFileSync(file, 'utf8')).tests;
     const c = compareTests(before, run.tests);
-    for (const n of c.worse) lines.push(`  WORSE: passed in the baseline, fails now: ${n}`);
-    if (c.worse.length) return fail('executor', 'fix each test listed as WORSE: it passed before the order', ...lines, `suite: ${c.worse.length} test(s) went from passing to failing`);
+    if (c.worse.length) return fail('executor', 'fix each test listed as WORSE: it passed before the order', ...lines, ...named('WORSE: passed in the baseline, fails now', c.worse), `suite: ${c.worse.length} test(s) went from passing to failing`);
     if (failing.every((n) => before[n] === 'fail')) return pass(...lines, `suite: ok (${run.ran} test(s) now, none went from passing to failing)`);
   }
-  if (failing.length) return fail('executor', 'fix the failing test the first line names', ...lines, ...failing.slice(0, 20).map((n) => `  FAILING: ${n}`));
+  if (failing.length) return fail('executor', 'fix the first failing test named below', ...lines, ...named('FAILING', failing));
   return pass(...lines, 'suite: ok');
 }
+const SUITE_NAMES = 20;
 
 function checkPushed({ root, args: [id], opts }) {
   if (!id || typeof opts.branch !== 'string') return usage('pushed <order ID> --branch <branch>');

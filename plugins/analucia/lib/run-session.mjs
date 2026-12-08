@@ -28,7 +28,7 @@ export function sessionLive(events, session, now = new Date()) {
 export const hasSessionLine = (id, run, session = null) => `${id} corrida ${run ?? '?'} ya tiene sesión${session ? ` (${session})` : ''}: sigue en esa, no en esta`;
 
 export function refuseIfLiveSession(events, open, id, caller, now) {
-  if (!open?.session || open.session === caller || !sessionLive(events, open.session, now)) return;
+  if (!open?.session || open.released || open.session === caller || !sessionLive(events, open.session, now)) return; // ORD-0068 part 3: a run handed off is free
   throw new RuleError('E_RUN_HAS_SESSION', hasSessionLine(id, open.event?.payload?.run, open.session));
 }
 
@@ -50,7 +50,7 @@ export const cardAgainLine = (id, run, ts) => `la tarjeta anterior de ${id} corr
 // The line that tells the second session first, or null.
 export function secondSessionLine(events, session, runs, now = new Date()) {
   for (const r of runs) {
-    if (r.session && r.session !== session && sessionLive(events, r.session, now)) return hasSessionLine(r.id, r.run);
+    if (r.session && !r.released && r.session !== session && sessionLive(events, r.session, now)) return hasSessionLine(r.id, r.run);
   }
   return null;
 }

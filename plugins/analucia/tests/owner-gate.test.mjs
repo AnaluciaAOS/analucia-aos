@@ -67,6 +67,8 @@ function owner(decisions) {
   const left = [...decisions];
   const ask = async (q) => {
     lines.push(`ASK ${q}`);
+    // ORD-0069 part 4: two documents of one order are first asked together; this owner goes one by one.
+    if (/Type ALL to approve/.test(q)) return 'one';
     if (/Type approve to approve/.test(q)) return left.shift() ?? '';
     if (/comment|reject/i.test(q)) return 'the table of prices is missing';
     return 'CLOSE';

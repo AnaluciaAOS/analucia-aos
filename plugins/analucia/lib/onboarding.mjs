@@ -9,6 +9,7 @@ import { agentsMdSync, directorLines, installGitHooks, secretPatterns } from './
 import { checklistText, hostingTable, parseHosting } from './hosting.mjs';
 import { codeProblem, codeTakenBy, projectCode, registerCode } from './ids.mjs';
 import { appendEvent, readLog, timestampFor } from './log.mjs';
+import { proposeTests } from './not-worse.mjs';
 import { permissionsWrite } from './permissions.mjs';
 import { RuleError } from './state.mjs';
 
@@ -188,9 +189,17 @@ function projectJsonPlan(root, answers) {
   else delete next.hosting_where;
   if (answers.budget_monthly_usd.source === 'default') delete next.budget_monthly_usd; // unknown → 0 with the alerts off
   else next.budget_monthly_usd = answers.budget_monthly_usd.value;
+  // ORD-0068 part 4 (OBS-269): a project with no "tests" key is offered one, or told it is missing. Like the whole plan,
+  // it is written only after the owner's CONFIRM.
+  let note;
+  if (!next.tests) {
+    const proposed = proposeTests(root);
+    if (proposed) next.tests = proposed;
+    note = proposed ? { key: 'plan.tests_proposed', vars: proposed } : { key: 'plan.tests_missing' };
+  }
   const pretty = raw.trim().includes('\n');
   const text = `${pretty ? JSON.stringify(next, null, 2) : JSON.stringify(next)}\n`;
-  return { item: 'project_json', status: statusOf(existed, text !== raw), apply: () => writeFileSync(p, text) };
+  return { item: 'project_json', status: statusOf(existed, text !== raw), ...(note ? { note } : {}), apply: () => writeFileSync(p, text) };
 }
 
 function claudeMdPlan(root) {

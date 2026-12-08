@@ -17,6 +17,8 @@ import { LOG_REL, appendEvent, logPath, timestampFor, verifyChain } from './log.
 import { RuleError } from './state.mjs';
 
 export const SESSION_LINE_TYPES = ['session.start', 'session.end', 'role.declared'];
+// ORD-0068: the two operations a session writes about itself (its hooks' version; that it was told it was replaced).
+export const SESSION_OPERATIONS = ['session.version', 'director.replaced'];
 export const REPAIR_WORD = 'REPAIR';
 
 // The bytes of the log in the last commit, or null (no repository, no commit, or the log is not committed).
@@ -44,8 +46,11 @@ export function repairPlan(root) {
   const other = {};
   for (const line of lines) {
     let type = '(not readable)';
-    try { type = JSON.parse(line).type ?? '(no type)'; } catch { /* counted as not readable */ }
-    if (SESSION_LINE_TYPES.includes(type)) kinds[type] = (kinds[type] ?? 0) + 1;
+    try {
+      const e = JSON.parse(line);
+      type = e.type === 'operation.logged' && SESSION_OPERATIONS.includes(e.payload?.operation) ? e.payload.operation : e.type ?? '(no type)';
+    } catch { /* counted as not readable */ }
+    if ([...SESSION_LINE_TYPES, ...SESSION_OPERATIONS].includes(type)) kinds[type] = (kinds[type] ?? 0) + 1;
     else other[type] = (other[type] ?? 0) + 1;
   }
   const lost = Object.values(other).reduce((a, b) => a + b, 0);
@@ -53,7 +58,7 @@ export function repairPlan(root) {
     const list = Object.entries(other).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k} ${v}`).join(', ');
     return { repairable: false, condition: 3, why: `after the committed version there are ${lost} line(s) that are not session lines (${list}): a repair would lose them`, broken };
   }
-  const sorted = Object.fromEntries(SESSION_LINE_TYPES.filter((k) => kinds[k]).map((k) => [k, kinds[k]]));
+  const sorted = Object.fromEntries([...SESSION_LINE_TYPES, ...SESSION_OPERATIONS].filter((k) => kinds[k]).map((k) => [k, kinds[k]]));
   return { repairable: true, committed: countLines(base), removed: lines.length, kinds: sorted, lines, base, broken };
 }
 

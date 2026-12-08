@@ -7,7 +7,7 @@ import { costSummary, monthOf, readProject, resumeLine } from './cost.mjs';
 import { readLog, readWipLimit } from './log.mjs';
 import { writeFirstHourView } from './metrics.mjs';
 import { buildQueue, writeQueueView } from './queue.mjs';
-import { reviewState } from './review.mjs';
+import { labelOrder, reviewState } from './review.mjs';
 import { sessionLines, sessionsView } from './sessions.mjs';
 import { replay } from './state.mjs';
 import { sha256Hex } from './validate.mjs';
@@ -122,7 +122,7 @@ export function buildViews(root) {
   const waiting = reviews.filter((d) => d.status === 'waiting');
   if (waiting.length) {
     out.push('', `## Documents waiting for the owner's review (${waiting.length})`, '');
-    for (const d of waiting) out.push(`- ${d.path} (${d.order}): the owner decides in aos sign`);
+    for (const d of waiting) out.push(`- ${d.path} (${labelOrder(d)}): the owner decides in aos sign`);
   }
   // ORD-0043 part 5: the handoff of an open run, while the run is open (the file is written by `aos run handoff`
   // or by the PreCompact hook; this view only points at it and repeats what comes next).

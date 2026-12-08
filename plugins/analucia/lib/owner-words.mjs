@@ -5,8 +5,8 @@
 // recorded and the session is told to run `aos next`. The record is operation.logged with the word, the session and the
 // time of the event; never the rest of the prompt.
 import { renderCommands } from './cli.mjs';
-import { isHalted, writeHalt } from './guards.mjs';
-import { appendEvent } from './log.mjs';
+import { isHalted, openRuns, writeHalt } from './guards.mjs';
+import { appendEvent, readLog } from './log.mjs';
 import { sessionName } from './session-names.mjs';
 
 export const STOP_WORDS = ['STOP', 'ALTO', 'DETENER', 'PARA'];
@@ -29,6 +29,37 @@ export const typedWord = (answer, kind) => {
   const a = String(answer ?? '').trim().toUpperCase();
   return a !== '' && (TYPED_WORDS[kind] ?? []).includes(a);
 };
+
+// ORD-0069 part 1 (OBS-227): a message the owner types in the session that holds the open run of an order is one touch
+// of that order. The record names the session and the order, never the text.
+export const TYPED_OP = 'owner.typed';
+
+// One tagged block at the start: "<name …>…</name>". The application sends its notifications and events this way.
+const TAGGED = /^<([A-Za-z][\w:.-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1(?:\s[^>]*)?>/;
+
+// False for what the application sends by itself: a system notification, or a prompt that is only tagged blocks. A
+// paste of the owner (<pasted_content>) is his own message.
+export function typedByOwner(prompt) {
+  let rest = typeof prompt === 'string' ? prompt.trim() : '';
+  if (rest.startsWith('[SYSTEM NOTIFICATION')) return false;
+  while (rest) {
+    const block = TAGGED.exec(rest);
+    if (!block || block[1] === 'pasted_content') return true;
+    rest = rest.slice(block[0].length).trim();
+  }
+  return false;
+}
+
+// Records the touch. The first prompt of a run (the card, already a run click) arrives before the session starts or takes
+// the run, so the session holds none yet; a word of the owner is already recorded as owner.word. Returns the order or null.
+export function recordTyped(root, input) {
+  const session = typeof input.session_id === 'string' && input.session_id ? input.session_id : null;
+  if (!session || ownerWord(input.prompt) || !typedByOwner(input.prompt)) return null;
+  const held = openRuns(readLog(root).events).find((r) => r.session === session && !r.released);
+  if (!held) return null;
+  appendEvent(root, { type: 'operation.logged', actor: 'owner', subject: held.id, payload: { operation: TYPED_OP, session } });
+  return held.id;
+}
 
 // Acts on the word and returns the one line of context for the session. Never throws: a log that cannot be written
 // does not stop the stop.

@@ -2,9 +2,11 @@
 // The SessionStart hook appends session.start, the SessionEnd hook appends session.end (both actor system), with the
 // Claude Code session_id, the order whose run is open at that moment (or null) and the provider name the plugin
 // already records in `agent.tool`. The order lifecycle is not touched: sessions are only read back by derive.
+import { openRunOf } from './handoff.mjs';
 import { appendEvent, readLog } from './log.mjs';
-import { sessionName } from './session-names.mjs';
+import { declaredRole, sessionName } from './session-names.mjs';
 import { replay } from './state.mjs';
+import { pluginVersion } from './update.mjs';
 
 export const PROVIDER = 'claude-code';
 
@@ -31,7 +33,16 @@ function append(root, type, input, extra, now) {
   return appendEvent(root, { type, actor: 'system', subject: order, agent, payload: { session, order, provider: PROVIDER, ...extra } }, { now });
 }
 
-export const sessionStarted = (root, input = {}, { now = new Date() } = {}) => append(root, 'session.start', input, { source: typeof input.source === 'string' ? input.source : 'startup' }, now);
+// ORD-0068 part 3 item 1 (OBS-264, OBS-284): with the start, the version of the plugin the session's hooks run from, in
+// one operation.logged. `run start` and `run take` read it.
+export function sessionStarted(root, input = {}, { now = new Date(), pluginDir } = {}) {
+  const started = append(root, 'session.start', input, { source: typeof input.source === 'string' ? input.source : 'startup' }, now);
+  const version = pluginVersion(pluginDir);
+  if (started && version) {
+    appendEvent(root, { type: 'operation.logged', actor: 'system', subject: null, agent: { tool: PROVIDER, session: input.session_id }, payload: { operation: 'session.version', session: input.session_id, version } }, { now });
+  }
+  return started;
+}
 export const sessionEnded = (root, input = {}, { now = new Date() } = {}) => append(root, 'session.end', input, { reason: typeof input.reason === 'string' ? input.reason : 'other' }, now);
 
 export const resumeCommand = (session) => `claude --resume ${session}`;
@@ -60,16 +71,23 @@ export function sessionsView(events) {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const lastEventOf = (events, session) => Date.parse(events.filter((e) => e.agent?.session === session || e.payload?.session === session).at(-1)?.ts);
 
 // ORD-0050 part 7 item 4 (OBS-234): the sessions whose order is closed, and the ones that started more than a day ago and
 // never ended, each with its name and date. The plugin archives nothing itself.
 export function staleSessions(root, events, { now = new Date() } = {}) {
   const orders = replay(events).orders;
+  const holding = new Set([...openRuns(events).keys()].map((id) => openRunOf(events, id)?.session).filter(Boolean));
   const out = [];
   for (const s of sessionsView(events)) {
+    if (holding.has(s.session)) continue; // ORD-0068 part 2: a session with an open run is never listed
     const closed = s.order && orders[s.order]?.state === 'closed';
     const old = s.status === 'interrupted' && now.getTime() - Date.parse(s.started) > DAY_MS;
-    if (closed || old) out.push({ session: s.session, name: sessionName(root, s.session, events), started: s.started, why: closed ? `the order ${s.order} is closed` : 'started more than a day ago and never ended' });
+    // ORD-0068 part 2 (OBS-278): the session that declared no role and started no run, ended or silent for a day.
+    const idle = !declaredRole(root, s.session, events) && !events.some((e) => e.type === 'run.started' && e.agent?.session === s.session)
+      && (s.status === 'ended' || now.getTime() - lastEventOf(events, s.session) > DAY_MS);
+    const why = closed ? `the order ${s.order} is closed` : idle ? 'never declared a role' : old ? 'started more than a day ago and never ended' : null;
+    if (why) out.push({ session: s.session, name: sessionName(root, s.session, events), started: s.started, why });
   }
   return out;
 }

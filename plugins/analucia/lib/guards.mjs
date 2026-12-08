@@ -87,15 +87,18 @@ export function sessionEnd(root, input = {}) {
 export function openRuns(events) {
   const open = new Map();
   const taken = new Map();
+  const released = new Set();
   for (const e of events) {
     if (!e.subject) continue;
-    if (e.type === 'run.started') { open.set(e.subject, e); taken.delete(e.subject); }
+    if (e.type === 'run.started') { open.set(e.subject, e); taken.delete(e.subject); released.delete(e.subject); }
     if (e.type === 'run.finished') open.delete(e.subject);
     // ORD-0043 part 5: `aos run take` changes the owner session of the open run.
-    if (e.type === 'operation.logged' && e.payload?.operation === 'run.take' && open.has(e.subject) && typeof e.payload.session === 'string') taken.set(e.subject, e.payload.session);
+    if (e.type === 'operation.logged' && e.payload?.operation === 'run.take' && open.has(e.subject) && typeof e.payload.session === 'string') { taken.set(e.subject, e.payload.session); released.delete(e.subject); }
+    // ORD-0068 part 3 item 3: `aos run handoff` let go of the run, until the next take.
+    if (e.type === 'operation.logged' && e.payload?.operation === 'run.handoff' && open.has(e.subject)) released.add(e.subject);
   }
   // ORD-0041 part 5: the session that started the run, when run.started recorded one (or the one that took it).
-  return [...open.entries()].map(([id, e]) => ({ id, run: e.payload?.run ?? null, session: taken.get(id) ?? (typeof e.agent?.session === 'string' && e.agent.session ? e.agent.session : null) }));
+  return [...open.entries()].map(([id, e]) => ({ id, run: e.payload?.run ?? null, session: taken.get(id) ?? (typeof e.agent?.session === 'string' && e.agent.session ? e.agent.session : null), ...(released.has(id) ? { released: true } : {}) }));
 }
 
 // Returns null when it is safe to stop, else the message that explains how to clear the block.
@@ -526,12 +529,13 @@ const urlHasSecret = (u) => {
 };
 
 // SPEC-0004 §4: owner and director paths; commits that only touch these need no Analucia-Order trailer.
+// ORD-0067 part 5 (OBS-268): the generated views, the drafts and the backlog are records too, not code.
 export const OWNER_DIRECTOR_PATHS = [
   '.analucia/events.jsonl', '.analucia/evidence/**', '.analucia/orders/**', '.analucia/amendments/**', '.analucia/verify/**',
-  '.analucia/asks/**', '.analucia/rollback/**', '.analucia/director.lock', 'core/*.md',
+  '.analucia/asks/**', '.analucia/rollback/**', '.analucia/director.lock', '.analucia/views/**', '.analucia/drafts/**', '.analucia/backlog.md', 'core/*.md',
 ];
-export const isOwnerDirectorPath = (p) => p === '.analucia/events.jsonl' || p === '.analucia/director.lock'
-  || ['.analucia/evidence/', '.analucia/orders/', '.analucia/amendments/', '.analucia/verify/', '.analucia/asks/', '.analucia/rollback/'].some((d) => p.startsWith(d))
+export const isOwnerDirectorPath = (p) => p === '.analucia/events.jsonl' || p === '.analucia/director.lock' || p === '.analucia/backlog.md'
+  || ['.analucia/evidence/', '.analucia/orders/', '.analucia/amendments/', '.analucia/verify/', '.analucia/asks/', '.analucia/rollback/', '.analucia/views/', '.analucia/drafts/'].some((d) => p.startsWith(d))
   || /^core\/[^/]+\.md$/.test(p);
 
 const TRAILER_RE = /^Analucia-Order:[ \t]*(\S+)[ \t]*$/gm;

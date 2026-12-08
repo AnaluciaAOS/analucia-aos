@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BEGIN, END, blockTemplate, halt, resume } from '../lib/guards.mjs';
 import { appendEvent, logPath, readLog } from '../lib/log.mjs';
+import { pluginVersion } from '../lib/update.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env };
@@ -134,9 +135,12 @@ test('SessionStart: derives, prints resume.md as context, records the session an
   // AMD-0007 §2: role.declared, then session.start with the same session.
   // ORD-0050 part 7 item 3: the start hook declares no role; only the session is recorded.
   const events = readLog(root).events;
-  const s = events.at(-1);
+  // ORD-0068 part 3 item 1: the start also records the version of the plugin its hooks run from, right after it.
+  const [s, v] = events.slice(-2);
   assert.equal(s.type, 'session.start');
   assert.deepEqual(s.payload, { session: 'sess-1', order: null, provider: 'claude-code', source: 'startup' });
+  assert.equal(v.type, 'operation.logged');
+  assert.deepEqual(v.payload, { operation: 'session.version', session: 'sess-1', version: pluginVersion() });
   assert.equal(events.some((x) => x.type === 'role.declared'), false);
   assert.equal(aos(root, ['validate']).status, 0);
   halt(root, { reason: 'stop all', isTTY: true });

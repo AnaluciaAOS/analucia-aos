@@ -1,6 +1,6 @@
-analucia docs for plugin version 0.20.0
+analucia docs for plugin version 0.25.0
 
-# Analucia AOS docs — plugin `analucia` 0.20.0
+# Analucia AOS docs — plugin `analucia` 0.25.0
 
 Read the docs of this version, not what you remember. Run commands as `node plugins/analucia/bin/aos.mjs <command>` from the repo root.
 
@@ -34,7 +34,8 @@ Every command the owner runs ends with exactly one closing line: `OK: <what is n
 - The closing outcome (ORD-0043 part 4): the report carries one fixed line just above its outcome, `Work: complete` or `Work: not complete`. `aos run finish` refuses `blocked` and `needs_decision` when the report says `Work: complete` (`E_WORK_COMPLETE`: finish `done`; the owner's review is asked with `aos review request` and decided at the signature); a report without the line is accepted with one line of warning. `aos sign` prints one line for each blocked order: what it waits for and the command that takes it out; it offers nothing to close for it, blocked/needs_decision → blocked, budget_exhausted/failed → queued
 - `aos verify ORD-NNNN` — system (director runs it): director lock + verify-file checks; delivered → verified. Every check runs once at every risk level; for `risk: high` a check that fails is run again, once, and its second result counts: the evidence shows both runs, records `"samples": 1` and the names of the repeated checks, and marks a check that passed on the second run (ORD-0043 part 17)
 - Checks of form (ORD-0043 part 2): a check of a verify file may carry `"class": "form"` (a trailer on an evidence-only commit, a label of the report, the name of the signing branch); without the key it is a check of substance. `aos validate` refuses the class form on a check that runs the test suite, `verify-log`, `validate`, `check-roles` or the release guard (`E_FORM_CLASS`). `aos verify` runs every check and reports the failed ones in two groups (`FAIL [form] …`). In `aos sign`, when every failed check of a delivered order is of class form, the owner may waive each one with the typed word `WAIVE` and a written reason of at least 10 characters: the waivers are recorded in `owner.signed` (`payload.waived`) and in the verify evidence (`WAIVED: …`), and the order goes on to verified and closed. `aos status <ID>` and the queue view show `waived: N`. An agent never waives (`E_OWNER_TTY`); a check of substance is never waived
-- Verify files (director): a check never ends a git diff/log range at a moving ref (HEAD, a branch, origin/…); use a commit SHA or `{order_commit}`, which `aos verify` resolves to the newest commit with the trailer `Analucia-Order: ORD-NNNN` (E_MOVING_REF, E_NO_ORDER_COMMIT; ORD-0034). Template: `templates/verify-file.example.json`.
+- Verify files (director): a check never ends a git diff/log range at a moving ref (HEAD, a branch, origin/…); use a commit SHA or `{order_commit}`, which `aos verify` resolves to the newest commit with the trailer `Analucia-Order: ORD-NNNN` on the order's branch (E_MOVING_REF, E_NO_ORDER_COMMIT; ORD-0034). Template: `templates/verify-file.example.json`.
+- A delivered order waits on its own branch (`ord-nnnn-…`; else the remote one; else the current branch): `aos run finish --outcome done` and `aos verify` switch the folder to it, say so, and leave it there; with loose changes (log and evidence aside) or a missing commit of the order they refuse (E_RUN_BRANCH, E_VERIFY_BRANCH; ORD-0064).
 - `aos close ORD-NNNN [ORD-…]` — owner, own TTY: verified → closed after typing CLOSE
 - `aos close ORD-NNNN --as director` — director, risk: low only: verified → closed without a TTY (SPEC-0003 §4)
 - `aos ask open ASK-NNNN` — director: record.created + ask.opened for a locked .analucia/asks/ASK-NNNN.md (SPEC-0004 §1)
@@ -212,6 +213,7 @@ Every command the owner runs ends with exactly one closing line: `OK: <what is n
 - [E_SECRET_PASTED](errors/E_SECRET_PASTED.md) — next (director): Take the text that asks the owner for a key, token, password or secret out of the draft, then run aos drafts again.
 - [E_ROLES](errors/E_ROLES.md) — next (director): Run aos agents-md sync and keep CLAUDE.md to the line @AGENTS.md, with director instructions moved to the director entrypoint.
 - [E_RUN_BACKGROUND](errors/E_RUN_BACKGROUND.md) — next (executor): Stop each task the message names (TaskStop, CronDelete, or ScheduleWakeup with stop), then finish the run again.
+- [E_RUN_BRANCH](errors/E_RUN_BRANCH.md) — next (executor): Leave the folder as the message says (no loose change, the order's last commit on its branch), then finish the run again.
 - [E_RUN_CLOSED](errors/E_RUN_CLOSED.md) — next (executor): Write nothing: the next run opens from the director; answer with the one line the hook gave and let the turn end.
 - [E_RUN_HAS_SESSION](errors/E_RUN_HAS_SESSION.md) — next (executor): Go on in the session that holds the run (the message names it) and open no other session for it.
 - [E_RUN_UNCOMMITTED](errors/E_RUN_UNCOMMITTED.md) — next (executor): Commit what is left with the trailer of the order (or remove what is yours and not part of it), push, then finish the run again.
@@ -229,6 +231,7 @@ Every command the owner runs ends with exactly one closing line: `OK: <what is n
 - [E_TYPE_ENUM](errors/E_TYPE_ENUM.md) — next (executor): Use one of the event_types values from plugins/analucia/core/enums.json and write the event again with aos.
 - [E_UNKNOWN_CODE](errors/E_UNKNOWN_CODE.md) — next (executor): Run aos explain with one of the close matches it listed.
 - [E_UNKNOWN_KEY](errors/E_UNKNOWN_KEY.md) — next (director): Remove the key named in the message or rename it to an allowed key.
+- [E_VERIFY_BRANCH](errors/E_VERIFY_BRANCH.md) — next (director): Take the step the message names (a folder with no loose change, or the missing commit on the order's branch), then run aos verify again.
 - [E_VERIFY_FAILED](errors/E_VERIFY_FAILED.md) — next (director): Read the verify evidence file and send the order back for rework or amend it; the order stays delivered.
 - [E_WIP_LIMIT](errors/E_WIP_LIMIT.md) — next (executor): Finish the active order first with aos run finish, or wait; only the owner raises wip_limit.
 - [E_WORK_COMPLETE](errors/E_WORK_COMPLETE.md) — next (executor): Finish the run with --outcome done; ask for the owner's review with aos review request, which he decides at the signature.

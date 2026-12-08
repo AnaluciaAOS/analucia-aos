@@ -186,11 +186,11 @@ document.addEventListener('DOMContentLoaded', function () {
       </ul>
 
       <figure class="panel" aria-labelledby="flow-title">
-        <figcaption><span class="kicker" id="flow-title">El ciclo de un vistazo · tus dos toques</span></figcaption>
+        <figcaption><span class="kicker" id="flow-title">El ciclo de un vistazo · la meta: tus dos toques</span></figcaption>
         <div class="flow-scroll">
           <svg class="loopd" id="loop-diagram" viewBox="0 0 680 396" role="img" aria-labelledby="loop-svg-t loop-svg-d" focusable="false">
-            <title id="loop-svg-t">El ciclo con tus dos toques</title>
-            <desc id="loop-svg-d">Las reglas del ciclo gobiernan cada paso. El orquestador ejecuta la orden, la corrida, la verificación y la firma con CLOSE y MERGE. Toque uno: tú pides. Toque dos: tú firmas. Las observaciones convierten cada falla en una prueba o una regla. Las métricas por orden muestran los toques y el tiempo activo. El costo en dinero aún no se muestra.</desc>
+            <title id="loop-svg-t">El ciclo con la meta de tus dos toques</title>
+            <desc id="loop-svg-d">Las reglas del ciclo gobiernan cada paso. El orquestador ejecuta la orden, la corrida, la verificación y la firma con CLOSE y MERGE. Toque uno: tú pides. Toque dos: tú firmas. Dos toques son la meta: ESTADO muestra la cuenta real de cada orden. Las observaciones convierten cada falla en una prueba o una regla. Las métricas por orden muestran los toques y el tiempo activo. El costo en dinero aún no se muestra.</desc>
             <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" class="ar"/></marker></defs>
             <rect class="b rules" x="40" y="20" width="600" height="56" rx="8"/>
             <text x="340" y="38" class="h">Reglas del ciclo</text><text x="340" y="58" class="s">plugin, AGENTS.md, specs · gobiernan cada paso</text>
@@ -305,7 +305,7 @@ Document: Hosting options for the new app (order ORD-0018)
               <li><strong>Node.js LTS</strong>, un programa gratuito que el ciclo utiliza por dentro y que se instala una vez. En nodejs.org, en Windows elige el botón “Windows Installer (.msi)” y acepta las opciones predeterminadas; en macOS, el instalador de macOS, y en Linux el paquete de tu sistema o la descarga precompilada. Comprueba: <code id="c-node">node --version</code> <button type="button" class="copy" data-copy="c-node" hidden>Copiar</button></li>
               <li><strong>Claude Code</strong>, con tu sesión iniciada.</li>
               <li><strong>La aplicación de escritorio de Claude</strong>, solo si quieres un chat con una carpeta conectada.</li>
-              <li><strong>Una carpeta de proyecto vacía.</strong></li>
+              <li><strong>Una carpeta de proyecto vacía.</strong> O la carpeta de un proyecto que ya está en marcha: mira la nota debajo de los pasos.</li>
             </ul>
             <p class="small">No necesitas Chocolatey, Visual Studio, Python ni Docker.</p>
           </div>
@@ -315,6 +315,7 @@ Document: Hosting options for the new app (order ORD-0018)
             <li><div>Abre Claude Code en esa misma carpeta<span class="hint">No en una subcarpeta: el plugin carga sus protecciones solo en la carpeta donde se instaló. En una carpeta que aún no está configurada, el primer mensaje dice que el plugin está instalado y que la carpeta no está configurada, y da el comando aos init exacto que debes ejecutar. “Status:” aparece solo en una carpeta ya configurada.</span></div></li>
             <li><div>Responde la configuración<span class="hint">aos init hace 15 preguntas cerradas en 3 bloques, con tu avance y el tiempo que falta: unos 5 minutos. La primera pregunta elige el idioma. Al final ves un resumen, y nada se escribe hasta que escribes CONFIRM.</span></div></li>
           </ol>
+          <p class="small" id="adopt"><strong>¿Un proyecto que ya está en marcha?</strong> Con más de 20 commits o más de 50 archivos versionados, la configuración termina con una auditoría de solo lectura (<code>aos adopt</code>): hallazgos, lo que no se pudo comprobar y órdenes propuestas. No cambia nada en tus archivos; solo escribe su propio informe y una entrada en el registro.</p>
           <p class="sr-only" id="copy-status" aria-live="polite"></p>
           <div class="actions" data-contact style="margin-top:30px"><a class="btn" href="mailto:hello@analuciaaos.com?subject=30-minute%20call">Reserva una llamada de 30 minutos</a>
             <span class="mailcopy"><span class="addr" id="addr-start">hello@analuciaaos.com</span> <button type="button" class="copy" data-copy-email="addr-start" hidden>Copiar correo</button></span></div>
@@ -324,6 +325,34 @@ Document: Hosting options for the new app (order ORD-0018)
           <p>No escribe tu estrategia ni convierte una idea débil en una buena. No reemplaza la revisión de lo que llega a clientes reales. Hoy necesita Claude Code. Los precios aún no están definidos; el núcleo es de uso gratuito.</p>
           <p class="contact">¿Preguntas? <a href="mailto:hello@analuciaaos.com">hello@analuciaaos.com</a></p>
         </aside>
+      </div>
+      <div id="setup">
+        <h3 class="sub" id="h-setup">La primera configuración, en orden</h3>
+        <p><code>aos</code> representa el comando del plugin. El primer mensaje en una carpeta nueva te da la línea exacta para <code>aos init</code>.</p>
+        <ul class="cards small">
+          <li class="card"><p><strong>1. <code>aos init</code></strong> Lo ejecutas en tu propia terminal. Configura la carpeta y, después de que escribes CONFIRM, escribe también el perfil de permisos del proyecto.</p></li>
+          <li class="card"><p><strong>2. <code>aos launchers install</code></strong> Agrega los nueve botones a la carpeta del proyecto. Solo escribe esos archivos, así que puedes pedirle a tu sesión que lo ejecute. Después de la configuración, los botones usan el idioma que elegiste allí.</p></li>
+          <li class="card"><p><strong>3. PERMISOS, cuando lo necesites.</strong> Es uno de esos botones, así que existe solo después del paso 2. Úsalo para revisar los permisos o aplicarlos de nuevo. La configuración ya escribió el primer perfil.</p></li>
+        </ul>
+        <figure class="panel orders" aria-labelledby="buttons-title">
+          <figcaption><span class="kicker" id="buttons-title">Los nueve botones y qué ejecuta cada uno</span></figcaption>
+          <div class="table-scroll">
+            <table class="orders-table">
+              <thead><tr><th scope="col">Botón</th><th scope="col">Comando que ejecuta</th><th scope="col">Para qué sirve</th></tr></thead>
+              <tbody>
+                <tr><td><strong>INICIAR</strong></td><td><code>aos init</code></td><td>Configura el proyecto y hace las preguntas de configuración.</td></tr>
+                <tr><td><strong>FIRMAR</strong></td><td><code>aos sign</code></td><td>Coloca las órdenes en borrador y firma el trabajo terminado.</td></tr>
+                <tr><td><strong>DETENER</strong></td><td><code>aos halt</code></td><td>Detiene a todos los agentes del proyecto.</td></tr>
+                <tr><td><strong>REANUDAR</strong></td><td><code>aos resume</code></td><td>Permite que los agentes vuelvan a trabajar.</td></tr>
+                <tr><td><strong>IMPORTAR</strong></td><td><code>aos ceo import</code></td><td>Registra tus respuestas de la hoja llenada que sueltas sobre él.</td></tr>
+                <tr><td><strong>REPARAR</strong></td><td><code>aos repair-log</code></td><td>Repara el registro cuando solo están dañadas líneas de sesión sin guardar.</td></tr>
+                <tr><td><strong>ACTUALIZAR</strong></td><td><code>aos update</code></td><td>Actualiza el plugin instalado en esta computadora.</td></tr>
+                <tr><td><strong>ESTADO</strong></td><td><code>aos status --owner</code></td><td>Muestra qué orden corre, en qué parte va y si te está esperando. Solo lee.</td></tr>
+                <tr><td><strong>PERMISOS</strong></td><td><code>aos permissions apply</code></td><td>Muestra qué cambiaría en los archivos de permisos y los escribe solo después de que escribes APLICAR.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </figure>
       </div>
     </div>
   </section>

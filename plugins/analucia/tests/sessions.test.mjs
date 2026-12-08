@@ -133,6 +133,22 @@ test('aos sessions --stale lists, in one block, the sessions of a closed order a
   assert.doesNotMatch(start.stdout, /interrupted: session old/);
 });
 
+test('ORD-0068 part 2: a session that declared no role and started no run is listed when it ended or is silent for a day; one with an open run never is', () => {
+  const root = project();
+  const ev = (type, session, iso) => appendEvent(root, { type, actor: 'system', subject: null, agent: { tool: 'claude-code', session }, payload: { session, order: null, provider: 'claude-code' } }, iso ? { now: new Date(iso) } : {});
+  ev('session.start', 'gone');
+  ev('session.end', 'gone');
+  ev('session.start', 'silent', '2026-11-10T10:00:00-05:00');
+  ev('session.start', 'recent');
+  ev('session.start', 'holder', '2026-11-10T10:00:00-05:00');
+  appendEvent(root, { type: 'run.started', actor: 'executor', subject: 'ORD-0009', agent: { tool: 'claude-code', session: 'holder' }, payload: { run: 1 } }, { now: new Date('2026-11-10T10:05:00-05:00') });
+  ev('session.start', 'roled');
+  declare(root, 'executor', 'roled');
+  ev('session.end', 'roled');
+  const stale = staleSessions(root, readLog(root).events);
+  assert.deepEqual(stale.map((s) => [s.session, s.why]).sort(), [['gone', 'never declared a role'], ['silent', 'never declared a role']]);
+});
+
 test('a run that waits for the owner: the turn may end, ESTADO shows it, the dispatcher proposes nothing, wip_limit ignores it, and it continues', () => {
   const root = project();
   const order = (id) => writeFileSync(join(root, '.analucia', 'orders', `${id}.md`), ['---', `id: ${id}`, 'title: T', 'kind: fix', 'created: 2026-11-24', 'budget_max_minutes: 30', 'budget_max_attempts: 3', '---', '', '## Acceptance criteria', '', '- [ ] x', ''].join('\n'));

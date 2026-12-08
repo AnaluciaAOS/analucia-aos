@@ -78,6 +78,31 @@ export function decisionsProblem(text) {
 // Documents that are text and can carry the section; a picture or a rendered page is registered as before.
 const TEXT_DOC_RE = /\.(md|markdown|txt)$/i;
 
+// ORD-0069 part 3 (OBS-271): a document for the owner keeps defects, limits by design and what nobody checked apart.
+// `key` is the catalog key of the name FIRMAR shows.
+export const REVIEW_GROUPS = [
+  { heading: '## Defectos', key: 'review.defects' },
+  { heading: '## Límites por diseño', key: 'review.limits' },
+  { heading: '## No verificado', key: 'review.unchecked' },
+];
+// For each group, in the fixed order: { heading, key, items } with one item per line of the section (an indented line
+// continues the item above it), or items: null when the document has no such section.
+export function reviewGroups(text) {
+  const lines = String(text).replace(/\r\n/g, '\n').normalize('NFC').split('\n');
+  return REVIEW_GROUPS.map(({ heading, key }) => {
+    const start = lines.findIndex((l) => l.trimEnd() === heading);
+    if (start === -1) return { heading, key, items: null };
+    const items = [];
+    for (const l of lines.slice(start + 1)) {
+      if (/^#{1,2} /.test(l)) break;
+      if (!l.trim()) continue;
+      if (/^\s/.test(l) && !/^\s*[-*] /.test(l) && items.length) items[items.length - 1] += ` ${l.trim()}`;
+      else items.push(l.trim().replace(/^[-*] /, ''));
+    }
+    return { heading, key, items };
+  });
+}
+
 export function requestReview(root, path, { order, agent, now = new Date() } = {}) {
   if (!order) throw new RuleError('E_MISSING_FIELD', 'a review needs --order ORD-NNNN: the order the document belongs to');
   const rel = reviewPath(root, path);
@@ -92,7 +117,9 @@ export function requestReview(root, path, { order, agent, now = new Date() } = {
     refuseOwnerCommand(reviewCommandProblem(readFileSync(join(root, rel), 'utf8')), `the document ${rel} (its sections "## Para el dueño" and "## Decisiones")`);
   }
   appendEvent(root, { type: 'review.requested', actor: 'executor', subject: order, agent, payload: { path: rel, sha256, order } }, { now });
-  return { path: rel, sha256, order };
+  // ORD-0069 part 3: missing groups are a warning of the caller, never a refusal.
+  const missing = TEXT_DOC_RE.test(rel) ? reviewGroups(readFileSync(join(root, rel), 'utf8')).filter((g) => !g.items).map((g) => g.heading) : [];
+  return { path: rel, sha256, order, missing };
 }
 
 // One entry per path, from the log only, plus the current hash of the file on disk.
@@ -197,6 +224,12 @@ export function reviewState(root, events = readLog(root).events) {
 }
 
 export const waitingReviews = (root, events) => reviewState(root, events).filter((d) => d.status === 'waiting');
+// ORD-0071 part 2 (OBS-292): the documents FIRMAR asks about now — waiting, not held for an order that still has a run to
+// do, and shown under an open order. FIRMAR, `aos next` and the dispatcher read this one function.
+export function askableReviews(root, events = readLog(root).events) {
+  const orders = replay(events).orders;
+  return waitingReviews(root, events).filter((d) => !d.waitsFor && OPEN_ORDER(orders[d.shownIn ?? d.order]));
+}
 export const corrections = (root, events) => reviewState(root, events).filter((d) => d.correction);
 
 // A plain-words line for the owner: the first heading is the title, the first sentence of text is the summary.
@@ -218,14 +251,21 @@ export function usefulComment(note) {
   return (text.match(/\p{L}/gu) ?? []).length >= COMMENT_MIN_LETTERS;
 }
 
-export function decideReview(root, rel, { decision, note = '', now = new Date() }) {
+// ORD-0069 part 4 (OBS-286): the order a document is labelled and decided under: the one FIRMAR groups it in, never an
+// earlier closed one.
+export const labelOrder = (d) => d.shownIn ?? d.order;
+
+// `sha256`, when given, is the content the owner was shown: a document that changed since is not decided.
+export function decideReview(root, rel, { decision, note = '', now = new Date(), sha256 = null }) {
   if (!REVIEW_DECISIONS.includes(decision)) throw new RuleError('E_REVIEW_DECISION', `${JSON.stringify(decision)} is not one of: ${REVIEW_DECISIONS.join(', ')}`);
   if (NOTE_REQUIRED.has(decision) && !note.trim()) throw new RuleError('E_REVIEW_DECISION', `"${decision}" needs a note`);
   if (decision === 'comment' && !usefulComment(note)) throw new RuleError('E_REVIEW_DECISION', `a comment needs a note of at least ${COMMENT_MIN_LETTERS} letters that is not only the word "comment": nothing was recorded; write the note, or approve`);
   const doc = reviewState(root).find((d) => d.path === rel);
   if (!doc || doc.status !== 'waiting') throw new RuleError('E_REVIEW_DECISION', `${rel} is not waiting for a review`);
-  appendEvent(root, { type: 'review.decision', actor: 'owner', subject: doc.order, payload: { path: rel, decision, note: note.trim(), sha256: doc.sha256, order: doc.order } }, { now });
-  return { path: rel, decision, order: doc.order };
+  if (sha256 && doc.sha256 !== sha256) throw new RuleError('E_REVIEW_DECISION', `${rel} changed after it was shown: nothing was recorded for it`);
+  const order = labelOrder(doc);
+  appendEvent(root, { type: 'review.decision', actor: 'owner', subject: order, payload: { path: rel, decision, note: note.trim(), sha256: doc.sha256, order } }, { now });
+  return { path: rel, decision, order };
 }
 
 // The system viewer, so the owner never has to know a path (ORD-0023 A6).
@@ -247,27 +287,59 @@ export function openWithSystemViewer(abs) {
 // words have Spanish forms (APROBAR, COMENTAR, RECHAZAR, ABRIR); a note may follow the word on the same line.
 export const REVIEW_WORDS = { approve: 'approve', aprobar: 'approve', comment: 'comment', comentar: 'comment', reject: 'reject', rechazar: 'reject', open: 'open', abrir: 'open' };
 export async function reviewDocuments(root, { t, ask, out, now = new Date(), open = openWithSystemViewer, order = null, announce = true, docs = null, heading = null }) {
-  const waiting = docs ?? waitingReviews(root).filter((d) => !d.waitsFor && (!order || (d.shownIn ?? d.order) === order));
+  const waiting = docs ?? waitingReviews(root).filter((d) => !d.waitsFor && (!order || labelOrder(d) === order));
   if (!waiting.length) return [];
   if (announce) out(t('review.waiting', { n: waiting.length }));
   if (heading) out(heading);
   else if (order) out(t('review.group', { order, n: waiting.length }));
   const made = [];
-  for (const d of waiting) {
+  // What the owner reads about a document before he is asked: title, path, summary and the groups it has (part 3).
+  const show = (d) => {
     const { title, summary } = describe(root, d.path);
     out('');
-    out(t('review.doc', { title, order: d.order }));
+    out(t('review.doc', { title, order: labelOrder(d) }));
     out(t('review.path', { path: d.path }));
     if (summary) out(t('review.summary', { summary }));
+    const groups = TEXT_DOC_RE.test(d.path) ? reviewGroups(readFileSync(join(root, d.path), 'utf8')).filter((g) => g.items) : [];
+    for (const g of groups) {
+      out(`  ${t(g.key)}:`);
+      for (const item of g.items.length ? g.items : [t('review.empty_group')]) out(`    - ${item}`);
+    }
+    return title;
+  };
+  // Records one decision, bound to the content that was shown.
+  const record = (d, decision, note = '') => {
+    if (fileHash(root, d.path) !== d.sha256) { out(t('review.changed', { path: d.path })); return; }
+    const r = decideReview(root, d.path, { decision, note, now, sha256: d.sha256 });
+    out(t(`review.done.${decision}`));
+    made.push(r);
+  };
+  // ORD-0069 part 4 (OBS-286): two or more documents of one order are shown first and approved with one answer.
+  if (order && waiting.length > 1) {
+    for (const d of waiting) show(d);
+    const words = { all: t('review.word_all'), one: t('review.word_one') };
     for (;;) {
-      const typed = (await ask(t('review.choose', { title, order: d.shownIn ?? d.order }))).trim();
+      const typed = (await ask(t('review.choose_all', { ...words, n: waiting.length, order }))).trim().toUpperCase();
+      if (!typed) { out(t('review.skipped')); return made; }
+      if (typed === words.one.toUpperCase()) break;
+      if (typed === words.all.toUpperCase()) {
+        for (const d of waiting) { out(t('review.path', { path: d.path })); record(d, 'approve'); }
+        return made;
+      }
+      out(t('review.invalid_all', words));
+    }
+  }
+  for (const d of waiting) {
+    const title = show(d);
+    for (;;) {
+      const typed = (await ask(t('review.choose', { title, order: labelOrder(d) }))).trim();
       if (!typed) { out(t('review.skipped')); break; }
       const [first, ...restWords] = typed.split(/\s+/);
       const answer = REVIEW_WORDS[first.toLowerCase()] ?? first.toLowerCase();
       const inline = restWords.join(' ');
       if (answer === 'open') {
         // ORD-0024 part D: a readable page, written in a temporary folder (never in the repository).
-        const page = writeReviewPage(readFileSync(join(root, d.path), 'utf8'), { name: d.path, title, meta: `${d.order} · ${d.path}` });
+        const page = writeReviewPage(readFileSync(join(root, d.path), 'utf8'), { name: d.path, title, meta: `${labelOrder(d)} · ${d.path}` });
         out(open(page) ? t('review.opened') : t('review.open_failed', { path: page }));
         continue;
       }
@@ -277,9 +349,7 @@ export async function reviewDocuments(root, { t, ask, out, now = new Date(), ope
       if (answer === 'reject') note = inline || await ask(t('review.ask_reason'));
       if (NOTE_REQUIRED.has(answer) && !note.trim()) { out(t('review.note_required')); continue; }
       if (answer === 'comment' && !usefulComment(note)) { out(t('review.comment_short', { min: COMMENT_MIN_LETTERS })); continue; }
-      decideReview(root, d.path, { decision: answer, note, now });
-      out(t(`review.done.${answer}`));
-      made.push({ path: d.path, decision: answer, order: d.order });
+      record(d, answer, note);
       break;
     }
   }

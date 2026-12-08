@@ -4,6 +4,7 @@
 // names a rule by its position, never the word.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { RuleError } from './state.mjs';
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -32,6 +33,19 @@ export function loadDenylist(path) {
 
 // The rules a text breaks.
 export const matchingRules = (rules, text) => rules.filter(({ re }) => re.test(text));
+
+// ORD-0067 part 4 (OBS-274): the same matcher over words that are about to be recorded, BEFORE anything is appended or
+// written. Refuses with E_DENYLIST_FILE, naming the rule by its number and never the word; a list that project.json
+// names and cannot be read refuses too.
+export function refuseForbidden(root, project, texts, what) {
+  const key = project?.release_denylist;
+  if (key === undefined || key === null) return;
+  const loaded = loadDenylist(typeof key === 'string' && key ? resolve(root, key) : '');
+  if (loaded.error) throw new RuleError('E_DENYLIST_FILE', `${what} refused: .analucia/project.json names a release_denylist and ${loaded.error}. Nothing was recorded`);
+  const text = texts.filter(Boolean).join('\n');
+  const hits = matchingRules(loaded.rules, text).map((r) => r.id);
+  if (hits.length) throw new RuleError('E_DENYLIST_FILE', `${what} refused: the text holds a forbidden name (rule ${hits.join(', ')}). Say it without the name. Nothing was recorded`);
+}
 
 // ORD-0047 part 13 (OBS-191): `aos admit` and `aos drafts` run the same matcher on the files of an order, tracked by
 // git or not (a file not yet in git passed the push guard's view). `files` are paths relative to the project folder;

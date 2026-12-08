@@ -186,11 +186,11 @@ document.addEventListener('DOMContentLoaded', function () {
       </ul>
 
       <figure class="panel" aria-labelledby="flow-title">
-        <figcaption><span class="kicker" id="flow-title">लूप एक नज़र में · आपके दो स्पर्श</span></figcaption>
+        <figcaption><span class="kicker" id="flow-title">लूप एक नज़र में · लक्ष्य: आपके दो स्पर्श</span></figcaption>
         <div class="flow-scroll">
           <svg class="loopd" id="loop-diagram" viewBox="0 0 680 396" role="img" aria-labelledby="loop-svg-t loop-svg-d" focusable="false">
-            <title id="loop-svg-t">आपके दो स्पर्श के साथ लूप</title>
-            <desc id="loop-svg-d">लूप के नियम हर चरण को चलाते हैं। ऑर्केस्ट्रेटर ऑर्डर, रन, aos verify से जाँच, और CLOSE तथा MERGE से हस्ताक्षर चलाता है। पहला स्पर्श: आप माँगते हैं। दूसरा स्पर्श: आप हस्ताक्षर करते हैं। अवलोकन हर विफलता को जाँच या नियम बना देते हैं। हर ऑर्डर के मेट्रिक्स स्पर्श और सक्रिय समय दिखाते हैं। पैसों में लागत अभी नहीं दिखाई जाती।</desc>
+            <title id="loop-svg-t">आपके दो स्पर्श के लक्ष्य वाला लूप</title>
+            <desc id="loop-svg-d">लूप के नियम हर चरण को चलाते हैं। ऑर्केस्ट्रेटर ऑर्डर, रन, aos verify से जाँच, और CLOSE तथा MERGE से हस्ताक्षर चलाता है। पहला स्पर्श: आप माँगते हैं। दूसरा स्पर्श: आप हस्ताक्षर करते हैं। दो स्पर्श लक्ष्य हैं: ESTADO हर ऑर्डर की असली गिनती दिखाता है। अवलोकन हर विफलता को जाँच या नियम बना देते हैं। हर ऑर्डर के मेट्रिक्स स्पर्श और सक्रिय समय दिखाते हैं। पैसों में लागत अभी नहीं दिखाई जाती।</desc>
             <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" class="ar"/></marker></defs>
             <rect class="b rules" x="40" y="20" width="600" height="56" rx="8"/>
             <text x="340" y="38" class="h">लूप के नियम</text><text x="340" y="58" class="s">प्लगइन, AGENTS.md, स्पेक · हर चरण को चलाते हैं</text>
@@ -305,7 +305,7 @@ Document: Hosting options for the new app (order ORD-0018)
               <li><strong>Node.js LTS</strong>, एक मुफ़्त प्रोग्राम जिसे लूप अंदर से इस्तेमाल करता है; इसे एक बार इंस्टॉल करना होता है। nodejs.org पर, Windows में “Windows Installer (.msi)” बटन चुनें और डिफ़ॉल्ट विकल्प स्वीकार करें; macOS पर macOS इंस्टॉलर इस्तेमाल करें, और Linux पर अपने सिस्टम का पैकेज या पहले से तैयार डाउनलोड। जाँचें: <code id="c-node">node --version</code> <button type="button" class="copy" data-copy="c-node" hidden>कॉपी करें</button></li>
               <li><strong>Claude Code</strong>, जिसमें आपने साइन इन किया हो।</li>
               <li><strong>Claude डेस्कटॉप ऐप</strong>, सिर्फ़ तभी जब आप किसी जुड़े हुए फ़ोल्डर के साथ चैट चाहते हों।</li>
-              <li><strong>एक खाली प्रोजेक्ट फ़ोल्डर।</strong></li>
+              <li><strong>एक खाली प्रोजेक्ट फ़ोल्डर।</strong> या पहले से चल रहे प्रोजेक्ट का फ़ोल्डर: चरणों के नीचे वाला नोट देखें।</li>
             </ul>
             <p class="small">आपको Chocolatey, Visual Studio, Python या Docker की ज़रूरत नहीं है।</p>
           </div>
@@ -315,6 +315,7 @@ Document: Hosting options for the new app (order ORD-0018)
             <li><div>उसी फ़ोल्डर में Claude Code खोलें<span class="hint">किसी सब-फ़ोल्डर में नहीं: प्लगइन अपनी सुरक्षा जाँचें सिर्फ़ उसी फ़ोल्डर में लोड करता है जहाँ उसे इंस्टॉल किया गया था। जो फ़ोल्डर अभी सेट अप नहीं हुआ है, उसमें पहला संदेश बताता है कि प्लगइन इंस्टॉल है और फ़ोल्डर सेट अप नहीं है, और चलाने के लिए सटीक aos init कमांड देता है। “Status:” सिर्फ़ उस फ़ोल्डर में दिखता है जो पहले से सेट अप है।</span></div></li>
             <li><div>सेटअप के सवालों के जवाब दें<span class="hint">aos init 3 हिस्सों में 15 बंद सवाल पूछता है, साथ में आपकी प्रगति और बचा हुआ समय: लगभग 5 मिनट। पहला सवाल भाषा चुनता है। आख़िर में एक सारांश आता है, और जब तक आप CONFIRM टाइप नहीं करते, कुछ भी नहीं लिखा जाता।</span></div></li>
           </ol>
+          <p class="small" id="adopt"><strong>प्रोजेक्ट पहले से चल रहा है?</strong> 20 से ज़्यादा commits या 50 से ज़्यादा ट्रैक की गई फ़ाइलें होने पर, सेटअप के अंत में सिर्फ़ पढ़ने वाला ऑडिट (<code>aos adopt</code>) चलता है: निष्कर्ष, जो जाँचा नहीं जा सका, और प्रस्तावित ऑर्डर। यह आपकी फ़ाइलों में कुछ नहीं बदलता; यह सिर्फ़ अपनी रिपोर्ट और रिकॉर्ड में एक प्रविष्टि लिखता है।</p>
           <p class="sr-only" id="copy-status" aria-live="polite"></p>
           <div class="actions" data-contact style="margin-top:30px"><a class="btn" href="mailto:hello@analuciaaos.com?subject=30-minute%20call">30 मिनट की कॉल बुक करें</a>
             <span class="mailcopy"><span class="addr" id="addr-start">hello@analuciaaos.com</span> <button type="button" class="copy" data-copy-email="addr-start" hidden>ईमेल कॉपी करें</button></span></div>
@@ -324,6 +325,34 @@ Document: Hosting options for the new app (order ORD-0018)
           <p>यह आपकी रणनीति नहीं लिखता, और किसी कमज़ोर विचार को अच्छा नहीं बनाता। असली ग्राहकों तक पहुँचने वाले काम की समीक्षा की जगह यह नहीं लेता। आज इसके लिए Claude Code चाहिए। कीमतें अभी तय नहीं हैं; कोर मुफ़्त में इस्तेमाल किया जा सकता है।</p>
           <p class="contact">सवाल? <a href="mailto:hello@analuciaaos.com">hello@analuciaaos.com</a></p>
         </aside>
+      </div>
+      <div id="setup">
+        <h3 class="sub" id="h-setup">पहली बार का सेटअप, क्रम से</h3>
+        <p><code>aos</code> प्लगइन के कमांड के लिए लिखा गया है। नए फ़ोल्डर में पहला संदेश आपको <code>aos init</code> की सटीक पंक्ति देता है।</p>
+        <ul class="cards small">
+          <li class="card"><p><strong>1. <code>aos init</code></strong> इसे आप अपने टर्मिनल में चलाते हैं। यह फ़ोल्डर को सेट अप करता है और, आपके CONFIRM टाइप करने के बाद, प्रोजेक्ट की अनुमति प्रोफ़ाइल भी लिखता है।</p></li>
+          <li class="card"><p><strong>2. <code>aos launchers install</code></strong> यह प्रोजेक्ट फ़ोल्डर में नौ बटन जोड़ता है। यह सिर्फ़ वे फ़ाइलें लिखता है, इसलिए आप अपने सेशन से इसे चलाने को कह सकते हैं। सेटअप के बाद, बटन वही भाषा इस्तेमाल करते हैं जो आपने वहाँ चुनी थी।</p></li>
+          <li class="card"><p><strong>3. PERMISOS, जब आपको ज़रूरत हो।</strong> यह उन्हीं बटनों में से एक है, इसलिए यह चरण 2 के बाद ही मौजूद होता है। अनुमतियाँ देखने या उन्हें दोबारा लागू करने के लिए इसे इस्तेमाल करें। सेटअप पहली प्रोफ़ाइल पहले ही लिख चुका है।</p></li>
+        </ul>
+        <figure class="panel orders" aria-labelledby="buttons-title">
+          <figcaption><span class="kicker" id="buttons-title">नौ बटन और हर एक क्या चलाता है</span></figcaption>
+          <div class="table-scroll">
+            <table class="orders-table">
+              <thead><tr><th scope="col">बटन</th><th scope="col">जो कमांड चलता है</th><th scope="col">किस काम के लिए</th></tr></thead>
+              <tbody>
+                <tr><td><strong>INICIAR</strong></td><td><code>aos init</code></td><td>प्रोजेक्ट को सेट अप करता है और सेटअप के प्रश्न पूछता है।</td></tr>
+                <tr><td><strong>FIRMAR</strong></td><td><code>aos sign</code></td><td>ड्राफ़्ट ऑर्डर को उनकी जगह रखता है और पूरे हुए काम पर हस्ताक्षर करता है।</td></tr>
+                <tr><td><strong>DETENER</strong></td><td><code>aos halt</code></td><td>प्रोजेक्ट के हर एजेंट को रोकता है।</td></tr>
+                <tr><td><strong>REANUDAR</strong></td><td><code>aos resume</code></td><td>एजेंटों को फिर से काम करने देता है।</td></tr>
+                <tr><td><strong>IMPORTAR</strong></td><td><code>aos ceo import</code></td><td>आप जो भरी हुई शीट इस पर छोड़ते हैं, उससे आपके जवाब दर्ज करता है।</td></tr>
+                <tr><td><strong>REPARAR</strong></td><td><code>aos repair-log</code></td><td>जब सिर्फ़ बिना सहेजी सेशन पंक्तियाँ ख़राब हों, तब रिकॉर्ड को ठीक करता है।</td></tr>
+                <tr><td><strong>ACTUALIZAR</strong></td><td><code>aos update</code></td><td>इस कंप्यूटर पर इंस्टॉल प्लगइन को अपडेट करता है।</td></tr>
+                <tr><td><strong>ESTADO</strong></td><td><code>aos status --owner</code></td><td>दिखाता है कि कौन सा ऑर्डर चल रहा है, किस हिस्से में है और क्या वह आपकी प्रतीक्षा कर रहा है। यह केवल पढ़ता है।</td></tr>
+                <tr><td><strong>PERMISOS</strong></td><td><code>aos permissions apply</code></td><td>दिखाता है कि अनुमति फ़ाइलों में क्या बदलेगा, और आपके APLICAR टाइप करने के बाद ही उन्हें लिखता है।</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </figure>
       </div>
     </div>
   </section>

@@ -14,6 +14,8 @@ import { formatId, nextId, parseId } from './ids.mjs';
 import { RuleError, replay } from './state.mjs';
 import { parseFrontMatter, validateLockText } from './validate.mjs';
 import { deniedCommandProblems } from './order-linter.mjs';
+import { readProject } from './cost.mjs';
+import { refuseForbidden } from './denylist.mjs';
 
 export const BACKLOG_REL = '.analucia/backlog.md';
 export const AMENDMENTS_REL = '.analucia/amendments';
@@ -57,6 +59,7 @@ export function decisionProblems(events, { text, topic = null, id = null, where 
 export function addBacklog(root, idea, { now = new Date() } = {}) {
   const text = norm(idea);
   if (!text) throw new RuleError('E_FIELD_TYPE', 'aos backlog add needs the idea as one line of text');
+  refuseForbidden(root, readProject(root) ?? {}, [text], 'backlog add'); // ORD-0067 part 4: before anything is written
   const p = join(root, BACKLOG_REL);
   mkdirSync(join(root, '.analucia'), { recursive: true });
   const head = existsSync(p) ? readFileSync(p, 'utf8') : '# Backlog\n\nIdeas that are not decisions yet. Nothing here is an order: an order comes from a decision the owner gave.\n\n';

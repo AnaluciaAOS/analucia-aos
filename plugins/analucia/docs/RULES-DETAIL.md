@@ -82,6 +82,17 @@ SPEC-0004.
 - `aos dispatch` (any role; no launcher): places and admits a draft of risk low or medium whose `decision:` equals a recorded decision of the owner, verifies delivered orders, and works out the next run (`--brief` prints its name, model, effort and brief; `--brief --draft <topic>` the card of run 1 of a draft the owner still has to place, so that after PLACE only his click waits, ORD-0055). It opens nothing and calls no command line (AMD-0027): the executor that ends a run proposes the next session in the application's new-session card, and the owner clicks it.
 - `aos update` is the one launcher command any role may run, an agent included: it changes no project file; the `claude` command-line tool does the update.
 - Only the owner answers in them, at their own terminal; never run those commands yourself, `aos sign` included.
+- `aos launchers install` also adds `*.cmd text eol=crlf` to `.gitattributes`, once (ORD-0067).
+
+## A long placement, and one that was cut
+
+- Placing runs the whole suite once, as the test baseline of every order placed together; FIRMAR says so before the typed word, then a line per order and per baseline. A failure or Ctrl+C takes back what was written for each order not yet recorded (ORD-0067).
+- Half placed (the process was killed): an order file listed in `director.lock` with no event of that ID in the log. The next FIRMAR names it and, after CONFIRM, withdraws it; the director does the same with `aos placement withdraw <ID> --reason "…"` (never an executor; it commits nothing). Its files move to `.analucia/views/half-placed/<ID>/`, its number is not given again, and `run finish` and `verify` do not count it as loose.
+
+## Waiting for the suite, and records that are not code
+
+- `aos check suite <ID>` writes the whole output to `.analucia/evidence/<ID>/suite.log` and prints a short summary. Start it as one background command, end the turn, read the summary when it ends; never poll it (ORD-0067).
+- A commit that touches only `.analucia/views/**`, `.analucia/drafts/**` or `.analucia/backlog.md` needs no order trailer; `project.json` does. `aos decision record` and `aos backlog add` refuse a forbidden name before anything is recorded.
 
 ## How a signed order reaches main
 

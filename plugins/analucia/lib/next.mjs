@@ -22,7 +22,7 @@ import { currentBranch, defaultBranch, pullRequestLink, signedNotOnMain } from '
 import { catalog } from './onboarding.mjs';
 import { nextActionBy } from './owner-sheet.mjs';
 import { buildQueue } from './queue.mjs';
-import { reviewState } from './review.mjs';
+import { askableReviews } from './review.mjs';
 import { replay } from './state.mjs';
 
 const UNBLOCK_HINT = 'why the block has ended'; // the placeholder of the command, as the command is typed
@@ -68,7 +68,7 @@ export function nextStep(start, { explicit = false, session = null } = {}) {
   const drafts = listDrafts(root);
   const ready = drafts.filter((d) => d.ok).map((d) => d.id);
   const toSign = [...ids('delivered'), ...ids('verified')].sort();
-  const reviews = reviewState(root, events).filter((d) => d.status === 'waiting');
+  const reviews = askableReviews(root, events); // ORD-0071 part 2 (OBS-292): only what FIRMAR would ask about now
   if (ready.length || toSign.length || reviews.length) {
     const what = [];
     if (ready.length) what.push({ key: 'next.what_drafts', vars: { n: ready.length, ids: list(ready) } });

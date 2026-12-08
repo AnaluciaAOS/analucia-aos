@@ -9,6 +9,7 @@ import { declaredDirector } from './session-names.mjs';
 import { lastPreflight } from './lifecycle.mjs';
 import { readLog } from './log.mjs';
 import { clickWaitingLine } from './owner-steps.mjs';
+import { placementPushLine } from './placement-push.mjs';
 import { buildQueue } from './queue.mjs';
 import { proposedRun } from './run-session.mjs';
 import { replay } from './state.mjs';
@@ -62,6 +63,7 @@ export function dispatchLines(r, t, root = null, { brief = false } = {}) {
   for (const d of r.did) {
     if (d.verified) lines.push(t('dispatch.verified', { id: d.verified }));
     else if (d.placed) lines.push(t('dispatch.placed', { ids: d.placed.join(', ') }));
+    if (d.push) lines.push(placementPushLine(t, d.push)); // ORD-0071 part 1: where the placement went, or why not
   }
   let firstRun = false;
   let waits = null;

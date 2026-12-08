@@ -4,7 +4,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { listDrafts, placeDrafts } from './drafts.mjs';
+import { listDrafts, placeDraftsWatched } from './drafts.mjs';
+import { readProject } from './cost.mjs';
+import { halfPlaced, orderFilesOf, withdrawPlacement } from './half-placed.mjs';
+import { lastSuiteMs } from './not-worse.mjs';
 import { clickWaitingLine } from './owner-steps.mjs';
 import { confirmAmendment, pendingAmendments } from './orders-from-decisions.mjs';
 import { waitingRuns } from './run-wait.mjs';
@@ -17,7 +20,9 @@ import { GIVEBACK_MIN_NOTE, WAIVER_MIN_REASON, close, failedGroups, sendBackForR
 import { failureTable, normName } from './order-linter.mjs';
 import { orderText } from './smoke-check.mjs';
 import { appendEvent, readLog } from './log.mjs';
-import { reviewDocuments, waitingReviews } from './review.mjs';
+import { askableReviews, reviewDocuments, waitingReviews } from './review.mjs';
+// One line that says why git refused, never more (AMD-0005 §3): `whyRefused`.
+import { placementPushLine, pushPlacement, whyRefused } from './placement-push.mjs';
 import { currentBranch, defaultBranch, pullRequestLink, signedNotOnMain } from './main-path.mjs';
 import { projectName } from './owner-status.mjs';
 import { typedWord } from './owner-words.mjs';
@@ -55,12 +60,6 @@ const titleOf = (root, id) => {
   return existsSync(p) ? parseFrontMatter(readFileSync(p, 'utf8')).fields.get('title')?.value ?? '' : '';
 };
 
-// One line that says why git refused, never more (AMD-0005 §3).
-const whyRefused = (r) => {
-  const lines = `${r.stderr ?? ''}\n${r.stdout ?? ''}`.split('\n').map((l) => l.trim()).filter(Boolean);
-  return lines.find((l) => /\bE_[A-Z_]+\b/.test(l)) ?? lines.find((l) => /rejected|denied|error|fatal/i.test(l)) ?? lines.at(-1) ?? `exit ${r.status}`;
-};
-
 // [{ name, flag }] for every check of the draft's verify file whose command carries a flag that lets it pass on empty input.
 function emptyOkFlags(root, d) {
   try {
@@ -72,7 +71,7 @@ function emptyOkFlags(root, d) {
 // ORD-0040 part 2: the drafts waiting come first. Each one is shown with the result of validating it; the valid
 // ones are placed only after the owner types PLACE at the terminal: copied to the protected paths, hashed into
 // director.lock and admitted by the tool itself. Anything else typed leaves them as drafts.
-async function placeWaitingDrafts(root, { t, ask, out, now }) {
+async function placeWaitingDrafts(root, { t, ask, out, now, push }) {
   const drafts = listDrafts(root);
   if (!drafts.length) return { placed: [], refused: [] };
   out(t('sign.drafts_title', { n: drafts.length }));
@@ -101,12 +100,19 @@ async function placeWaitingDrafts(root, { t, ask, out, now }) {
   const ready = drafts.filter((d) => d.ok).map((d) => d.id);
   const notReady = drafts.filter((d) => !d.ok).map(({ id, problems }) => ({ id, problems }));
   if (!ready.length) return { placed: [], refused: notReady };
+  // ORD-0067 part 1 item 1: placing runs the whole suite (the test baseline): said before the typed word.
+  if (readProject(root)?.tests) {
+    const ms = lastSuiteMs(root);
+    out(ms === null ? t('sign.suite_unknown') : t('sign.suite_took', { min: Math.max(1, Math.round(ms / 60000)) }));
+  }
   const answer = await ask(t('sign.drafts_confirm', { ids: ready.join(', ') }));
   if (!wordIs(answer, 'PLACE')) {
     out(t('sign.drafts_skipped'));
     return { placed: [], refused: notReady };
   }
-  const r = placeDrafts(root, { ids: ready, now });
+  // Item 2: one line before each order, and one when its baseline starts and when it ends.
+  const onStep = (s) => out(t(`sign.step_${s.kind}`, { id: s.id, i: s.i, n: s.n }));
+  const r = await placeDraftsWatched(root, { ids: ready, now, onStep });
   for (const x of r.refused) out(t('sign.drafts_refused', { id: x.id, why: x.problems.join('; ') }));
   if (r.placed.length) {
     out(t('sign.drafts_placed', { ids: r.placed.join(', ') }));
@@ -117,9 +123,36 @@ async function placeWaitingDrafts(root, { t, ask, out, now }) {
       git(root, ['add', '--', ...paths]);
       const c = spawnSync('git', ['-C', root, 'commit', '-q', '-F', '-', '--', ...paths], { input: `Director: ${r.placed.join(', ')} placed (owner confirmed, aos sign)\n`, encoding: 'utf8' });
       if (c.status === 0) out(t('sign.drafts_committed', { commit: git(root, ['rev-parse', '--short', 'HEAD']).stdout.trim() }));
+      // ORD-0071 part 1 (OBS-289): the placement commit reaches GitHub; the owner pushes their own open branch.
+      const sent = push ? pushPlacement(root, r.placed, { owner: true, commit: c }) : null;
+      if (sent) out(placementPushLine(t, sent));
     }
   }
-  return { placed: r.placed, refused: [...notReady, ...r.refused] };
+  if (r.interrupted) out(t('sign.placing_stopped', { ids: r.placed.length ? r.placed.join(', ') : '-' }));
+  return { placed: r.placed, refused: [...notReady, ...r.refused], interrupted: r.interrupted };
+}
+
+// ORD-0067 part 1 item 5: a placement whose process was killed left order files or lock lines with no record. Each one
+// is named and, only after the typed word CONFIRM, withdrawn (moved, never deleted) with the function of
+// `aos placement withdraw`; the lock and the log are committed.
+async function withdrawHalfPlaced(root, { t, ask, out, now }) {
+  const ids = halfPlaced(root);
+  if (!ids.length) return [];
+  for (const id of ids) out(t('sign.half_found', { id }));
+  const answer = await ask(t('sign.half_confirm', { ids: ids.join(', ') }));
+  if (!wordIs(answer, 'CONFIRM')) {
+    out(t('sign.half_skipped'));
+    return [];
+  }
+  for (const id of ids) withdrawPlacement(root, id, { reason: 'half placed: withdrawn after the owner typed CONFIRM in aos sign', actor: 'owner', now });
+  out(t('sign.half_withdrawn', { ids: ids.join(', ') }));
+  if (git(root, ['rev-parse', '--is-inside-work-tree']).stdout.trim() === 'true') {
+    const tracked = git(root, ['ls-files', '--', ...ids.flatMap(orderFilesOf)]).stdout.split('\n').filter(Boolean);
+    const paths = ['.analucia/events.jsonl', '.analucia/director.lock', ...tracked];
+    git(root, ['add', '-A', '--', ...paths]);
+    spawnSync('git', ['-C', root, 'commit', '-q', '-F', '-', '--', ...paths], { input: `Director: ${ids.join(', ')} withdrawn, half placed (owner confirmed, aos sign)\n`, encoding: 'utf8' });
+  }
+  return ids;
 }
 
 // ORD-0050 part 2 item 2 (OBS-182): an amendment that deviates from the owner's words is placed only after he types
@@ -151,6 +184,8 @@ export async function sign(root, { isTTY, ask, out = () => {}, now = new Date(),
   out(t('sign.project', { project: projectName(root) })); // ORD-0046 part 7: where the owner is
   // ORD-0050 part 7 item 5 (OBS-242): the runs that wait for his one step, with the order's ID.
   try { for (const r of waitingRuns(readLog(root).events)) out(t('ostatus.run_waits', { id: r.id, step: r.for })); } catch { /* a line of help */ }
+  // ORD-0067 part 1 item 5: what a cut placement left comes first, before any review, check or draft.
+  await withdrawHalfPlaced(root, { t, ask, out, now });
   // ORD-0051 part 5 item 1 (OBS-257): FIRMAR starts by retrying the push of what GitHub lacks, and offers no PLACE and no
   // CLOSE while it still lacks something.
   if (push) {
@@ -163,7 +198,9 @@ export async function sign(root, { isTTY, ask, out = () => {}, now = new Date(),
     }
   }
   await placePendingAmendments(root, { t, ask, out, now });
-  const drafts = await placeWaitingDrafts(root, { t, ask, out, now });
+  const drafts = await placeWaitingDrafts(root, { t, ask, out, now, push });
+  // ORD-0067 part 1: the owner interrupted the placement: the window ends here.
+  if (drafts.interrupted) return { signed: [], failed: [], reviewed: [], placed: drafts.placed, not_placed: drafts.refused, pushed: false, interrupted: true };
   const result = await signOrders(root, { t, ask, out, now, push, open });
   // ORD-0041 part 7 (AMD-0015 §7): at least one order closed on a branch that is not the default branch, and the
   // sign-off pushed: offer the step to the default branch.
@@ -228,7 +265,7 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
   // open order changes waits for that order (one line, no question); one that nothing open claims is not shown again.
   const allWaiting = waitingReviews(root);
   for (const d of allWaiting.filter((x) => x.waitsFor)) out(t('review.waits_for', { path: d.path, id: d.waitsFor }));
-  const waitingDocs = allWaiting.filter((d) => !d.waitsFor && orders[d.shownIn ?? d.order] && !['closed', 'rejected', 'superseded', 'cancelled'].includes(orders[d.shownIn ?? d.order].state));
+  const waitingDocs = askableReviews(root); // ORD-0071 part 2: the one function `next` and `dispatch` use too
   if (waitingDocs.length) out(t('review.waiting', { n: waitingDocs.length }));
   // ORD-0051 part 6 item 4: an approval that a later commit voided says which commits came after it.
   for (const d of waitingDocs.filter((x) => x.voidedBy?.length)) out(t('review.voided', { path: d.path, n: d.voidedBy.length, list: listLine(d.voidedBy) }));
@@ -242,10 +279,9 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
   // with its own documents right before its checks). Documents of other open orders follow; the documents of orders
   // already closed come last, under a heading that says so. A document changed by another order belongs to that order.
   const docOrder = (d) => d.shownIn ?? d.order;
-  const isOpenOrder = (id) => orders[id] && !['closed', 'rejected', 'superseded', 'cancelled'].includes(orders[id].state);
   const restOfDocuments = async () => {
     const left = (docs) => docs.filter((d) => !reviewed.some((r) => r.path === d.path));
-    for (const id of [...new Set(left(waitingReviews(root)).map(docOrder))].filter((o) => isOpenOrder(o) && !['delivered', 'verified'].includes(orders[o]?.state)).sort()) await reviewOf(id);
+    for (const id of [...new Set(left(askableReviews(root)).map(docOrder))].filter((o) => !['delivered', 'verified'].includes(orders[o]?.state)).sort()) await reviewOf(id);
     // The documents of orders already closed are never shown again (OBS-240).
   };
   const reworked = [];
@@ -293,7 +329,7 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
       if (row) out(t('sign.who_fixes', { who: row.who, action: row.action }));
     };
     try {
-      const r = verify(root, id, { onCheck });
+      const r = verify(root, id, { onCheck, onSwitch: ({ from, to }) => out(t('branch.switched', { id, from, to })) });
       out(t('sign.evidence', { path: r.evidence }));
       out(t('sign.ready', { id }));
       // ORD-0051 part 1 item 7: how many tests changed their expected result, before the typed CLOSE.
@@ -302,6 +338,7 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
     } catch (x) {
       if (!x.code) throw x;
       if (x.evidence) out(t('sign.evidence', { path: x.evidence }));
+      if (x.code === 'E_VERIFY_BRANCH') out(t('sign.branch_blocked', { id, expected: x.expected, current: x.current })); // ORD-0064
       // ORD-0043 part 2: every failed check is of class form → the owner may waive each one with a written reason.
       const groups = x.code === 'E_VERIFY_FAILED' ? failedGroups(x.results ?? []) : null;
       if (groups && groups.form.length && !groups.substance.length) {

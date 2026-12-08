@@ -74,7 +74,7 @@ export function reportClaimProblems(root, id, { text } = {}) {
     const t = touchesOf(events, id);
     const said = Number(touches[1]);
     if (!t || t.total !== said) {
-      const kinds = t ? `ask ${t.ask}, sign ${t.sign}, run clicks ${t.run_clicks}, corrections ${t.corrections}, other ${t.other}` : 'no decision is recorded';
+      const kinds = t ? `ask ${t.ask}, sign ${t.sign}, run clicks ${t.run_clicks}, corrections ${t.corrections}, ${t.typed ? `typed ${t.typed}, ` : ''}other ${t.other}` : 'no decision is recorded';
       problems.push({ claim: `Touches of this order: ${said}`, found: `the log shows ${t ? t.total : 'no measure'} (${kinds})`, who: 'executor: write the figure the log gives' });
     }
   }

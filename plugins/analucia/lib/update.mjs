@@ -87,6 +87,16 @@ export function update({ env = process.env, cwd = process.cwd() } = {}) {
 const versionAt = (pluginDir) => {
   try { return JSON.parse(readFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), 'utf8')).version ?? null; } catch { return null; }
 };
+export const pluginVersion = (pluginDir = PLUGIN_DIR) => versionAt(pluginDir);
+
+// ORD-0068 part 3 item 1: what guarded this session, when its hooks' version (recorded at its start) differs from the
+// repository's own copy: { hooks, repo, older }, else null. A session with no record, or no repository copy: null.
+export function guardedBy(root, events, session) {
+  if (!session) return null;
+  const e = events.filter((x) => x.type === 'operation.logged' && x.payload?.operation === 'session.version' && x.payload.session === session).at(-1);
+  const m = e ? versionMismatch(root, { running: e.payload.version }) : null;
+  return m ? { hooks: m.running, repo: m.repo, older: compareVersions(m.running, m.repo) < 0 } : null;
+}
 const posix = (p) => resolve(p).split(sep).join('/');
 const fold = (p) => (process.platform === 'win32' ? posix(p).toLowerCase() : posix(p));
 
@@ -107,9 +117,8 @@ export const installedVersion = ({ env = process.env, pluginDir = PLUGIN_DIR } =
 
 // ORD-0051 part 5 item 2 (OBS-254): { running, repo } when the plugin that runs here is not the version of the repository's
 // own copy of the plugin (plugins/analucia of the project), else null. The start summary says it in its first line.
-export function versionMismatch(root, { pluginDir = PLUGIN_DIR } = {}) {
+export function versionMismatch(root, { pluginDir = PLUGIN_DIR, running = versionAt(pluginDir) } = {}) {
   const repo = root ? versionAt(join(root, 'plugins', PLUGIN)) : null;
-  const running = versionAt(pluginDir);
   return isVersion(repo) && isVersion(running) && repo !== running ? { running, repo } : null;
 }
 

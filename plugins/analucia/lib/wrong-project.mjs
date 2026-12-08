@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { claudeConfigDir } from './cli.mjs';
+import { listDrafts, nextOrderId } from './drafts.mjs';
 import { parseId, projectCode, readCodes } from './ids.mjs';
 
 const posix = (p) => resolve(p).split(sep).join('/');
@@ -47,9 +48,22 @@ export function wrongProjectNote(root, prompt, { configDir = claudeConfigDir() }
   try {
     known = new Set(readFileSync(join(root, '.analucia', 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l).subject; } catch { return null; } }).filter(Boolean));
   } catch { /* no log: only the files count */ }
+  let coming = null;
   for (const { id, p } of ids) {
     if (p.code && p.code !== code) continue;
-    if (!existsHere(root, id, p.kind, known)) return { case: 2, key: 'hook.wrong_project.missing', vars: { id } };
+    if (existsHere(root, id, p.kind, known)) continue;
+    // ORD-0067 part 3 (OBS-280): the next free ID, and those the ready drafts would get now, are of this project.
+    if (p.kind === 'order' && (coming ??= comingIds(root)).has(id)) continue;
+    return { case: 2, key: 'hook.wrong_project.missing', vars: { id } };
   }
   return null;
+}
+
+function comingIds(root) {
+  const ids = new Set();
+  try {
+    ids.add(nextOrderId(root));
+    for (const d of listDrafts(root)) if (d.would_get) ids.add(d.would_get);
+  } catch { /* a draft that cannot be read: only what was found counts */ }
+  return ids;
 }

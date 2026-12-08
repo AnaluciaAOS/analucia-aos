@@ -21,7 +21,12 @@ export function openRunOf(events, id) {
     if (e.subject !== id) continue;
     if (e.type === 'run.started') open = { event: e, session: typeof e.agent?.session === 'string' && e.agent.session ? e.agent.session : null };
     else if (e.type === 'run.finished') open = null;
-    else if (open && e.type === 'operation.logged' && e.payload?.operation === 'run.take' && e.payload?.run === open.event.payload?.run) open.session = e.payload.session ?? null;
+    else if (open && e.type === 'operation.logged' && e.payload?.operation === 'run.take' && e.payload?.run === open.event.payload?.run) {
+      open.session = e.payload.session ?? null;
+      delete open.released;
+    }
+    // ORD-0068 part 3 item 3: `aos run handoff` let go of the run, until the next take.
+    else if (open && e.type === 'operation.logged' && e.payload?.operation === 'run.handoff' && e.payload?.run === open.event.payload?.run) open.released = true;
   }
   return open;
 }

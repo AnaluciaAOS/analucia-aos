@@ -2,6 +2,7 @@
 //   human touches  — the owner's moments from his decision to the signature (target 2)
 //   active minutes — time inside the runs, a gap without activity longer than 15 minutes not counted (OBS-175)
 //   cost by model  — what the command line reported for the sessions the dispatcher opened, summed per order and model
+import { TYPED_OP } from './owner-words.mjs';
 import { decisionOf } from './status.mjs';
 
 export const TOUCH_TARGET = 2;
@@ -16,9 +17,10 @@ const OK_OUTCOMES = new Set(['done', 'parts_cap']);
 //   other       — any other moment of his (a review word, a merge, a launcher the log records)
 //   run_clicks  — each run of the order started from a card: one `run.started` is one click
 //   corrections — each amendment placed after a run that ended in something other than done or parts_cap
+//   typed       — ORD-0069 part 1 (OBS-227): each message he typed in the session that held the order's run, one each
 // What the log cannot see (a message to the director, a step on a web page) is not guessed and not counted.
 // Null when the order has no recorded decision. Counts to the signature, or to now while the order is open.
-// { total, ask, sign, run_clicks, corrections, other }
+// { total, ask, sign, run_clicks, corrections, typed, other }
 export function touchesOf(events, id) {
   const d = decisionOf(events, id);
   if (!d) return null;
@@ -26,8 +28,13 @@ export function touchesOf(events, id) {
   const window = events.slice(d.index, (closed === -1 ? events.length - 1 : closed) + 1);
   const moments = new Map(); // ts -> kind (sign wins over ask, ask over other)
   const rank = { other: 0, ask: 1, sign: 2 };
+  let typed = 0;
   for (const e of window) {
     if (e.actor !== 'owner') continue;
+    if (e.type === 'operation.logged' && e.payload?.operation === TYPED_OP) {
+      if (e.subject === id) typed += 1;
+      continue;
+    }
     // An event that names another order is that order's touch; one that names none (a launcher) is counted.
     if (e.subject && e.subject !== id && !e.type.startsWith('ask.') && !(Array.isArray(e.payload?.orders) && e.payload.orders.includes(id))) continue;
     if (!e.subject && Array.isArray(e.payload?.orders) && !e.payload.orders.includes(id)) continue;
@@ -35,7 +42,7 @@ export function touchesOf(events, id) {
       : e.type === 'decision.recorded' || e.type.startsWith('ask.') ? 'ask' : 'other';
     if (!moments.has(e.ts) || rank[kind] > rank[moments.get(e.ts)]) moments.set(e.ts, kind);
   }
-  const t = { total: 0, ask: 0, sign: 0, run_clicks: 0, corrections: 0, other: 0 };
+  const t = { total: 0, ask: 0, sign: 0, run_clicks: 0, corrections: 0, typed, other: 0 };
   for (const kind of moments.values()) t[kind] += 1;
   let lastOutcome = null;
   for (const e of window) {
@@ -44,14 +51,14 @@ export function touchesOf(events, id) {
     if (e.type === 'run.finished') lastOutcome = e.payload?.outcome ?? null;
     if (e.type === 'record.amended' && lastOutcome !== null && !OK_OUTCOMES.has(lastOutcome)) t.corrections += 1;
   }
-  t.total = t.ask + t.sign + t.run_clicks + t.corrections + t.other;
+  t.total = t.ask + t.sign + t.run_clicks + t.corrections + t.typed + t.other;
   return t;
 }
 
-// The variables of the line "<ID>: N toques (meta 2): pedir X, firmar Y, clics de corrida Z, correcciones W", the same
-// for ESTADO and `aos status --metric`.
+// The variables of the line "<ID>: N toques (meta 2): pedir X, firmar Y, clics de corrida Z, correcciones W, mensajes
+// escritos V", the same for ESTADO and `aos status --metric`.
 export function touchKindVars(id, t) {
-  return { id, n: t.total, target: TOUCH_TARGET, ask: t.ask, sign: t.sign, clicks: t.run_clicks, corrections: t.corrections, other: t.other };
+  return { id, n: t.total, target: TOUCH_TARGET, ask: t.ask, sign: t.sign, clicks: t.run_clicks, corrections: t.corrections, typed: t.typed, other: t.other };
 }
 
 // The orders ESTADO lists: each open one, and the last three closed ones (by the order of their closing in the log).

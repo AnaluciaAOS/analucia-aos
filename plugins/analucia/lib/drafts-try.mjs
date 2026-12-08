@@ -34,17 +34,24 @@ const sh = (bash, args, opts = {}) => spawnSync(bash, args, { encoding: 'utf8', 
 
 // A scratch clone of the project (its committed tree), next to it so that `../` paths resolve the same, with the order's
 // planned changes applied: the paths it removes are gone, the paths it makes exist. Returns { dir, remove() }.
-function afterTree(root, planned) {
+export function afterTree(root, planned) {
   const dir = join(dirname(resolve(root)), `.aos-after-${process.pid}-${Date.now()}`);
-  const clone = spawnSync('git', ['clone', '-q', '--local', '--no-hardlinks', resolve(root), dir], { encoding: 'utf8' });
-  if (clone.status !== 0) { rmSync(dir, { recursive: true, force: true }); return null; } // not a git project: nothing to prove on
-  for (const x of planned.remove) rmSync(join(dir, x), { recursive: true, force: true });
-  for (const x of planned.create) {
-    if (existsSync(join(dir, x))) continue;
-    mkdirSync(dirname(join(dir, x)), { recursive: true });
-    writeFileSync(join(dir, x), '');
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  // ORD-0067 part 6: whatever throws while it is being built, the scratch folder is removed.
+  try {
+    const clone = spawnSync('git', ['clone', '-q', '--local', '--no-hardlinks', resolve(root), dir], { encoding: 'utf8' });
+    if (clone.status !== 0) { remove(); return null; } // not a git project: nothing to prove on
+    for (const x of planned.remove) rmSync(join(dir, x), { recursive: true, force: true });
+    for (const x of planned.create) {
+      if (existsSync(join(dir, x))) continue;
+      mkdirSync(dirname(join(dir, x)), { recursive: true });
+      writeFileSync(join(dir, x), '');
+    }
+  } catch (x) {
+    remove();
+    throw x;
   }
-  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, remove };
 }
 
 // The draft the director names: its ID, its topic, or `draft-<topic>`.

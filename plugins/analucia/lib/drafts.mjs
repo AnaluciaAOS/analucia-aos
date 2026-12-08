@@ -10,11 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { PLUGIN_DIR, aosCommand } from './cli.mjs';
 import { ORDER_ID_RE } from './enums.mjs';
 import { formatId, nextId, parseId, prefixProblem, projectCode } from './ids.mjs';
-import { admit } from './lifecycle.mjs';
+import { admitReady, admitRecord } from './lifecycle.mjs';
+import { baselineRel, oneSuite } from './not-worse.mjs';
 import { scanFiles } from './denylist.mjs';
 import { readProject } from './cost.mjs';
 import { LOCK_REL, hashLF, readLock } from './lock.mjs';
 import { appendEvent, logPath, timestampFor } from './log.mjs';
+import { personLocale } from './locale.mjs';
+import { catalog } from './onboarding.mjs';
 import { replay } from './state.mjs';
 import { parseFrontMatter, validateLockText, validateOrderText, validateVerifyText } from './validate.mjs';
 import { readBranches } from './verify-refs.mjs';
@@ -214,6 +217,9 @@ export function listDrafts(root) {
       // ORD-0051 part 1: the library lock on the checks and the order linter.
       let parsed = null;
       try { parsed = JSON.parse(readSub(verify)); } catch { /* reported above */ }
+      // ORD-0068 part 4 (OBS-269): a build whose checks run the tests, in a project that does not say how: a warning.
+      const runsTests = (parsed?.checks ?? []).some((c) => /\bcheck\s+suite\b|\baos(?:\.mjs)?["']?\s+tests\b/.test(String(c?.run ?? '')));
+      if (runsTests && kindOf(readSub(order)) === 'build' && !readProject(root)?.tests) warnings.push(catalog(personLocale(root))('drafts.no_tests_key', { where: verify }));
       // The locks judge the orders written from this day on (like the other "since" rules): earlier drafts are history.
       let created = '';
       try { created = parseFrontMatter(readSub(order)).fields.get('created')?.value ?? ''; } catch { /* reported above */ }
@@ -291,18 +297,66 @@ function writeLock(root, files, now) {
 
 // Places the valid drafts among `ids` (default: all). Called only after the owner's typed confirmation at a
 // terminal (lib/sign.mjs). Returns { placed: [id], refused: [{ id, problems }] }.
-export function placeDrafts(root, { ids, now = new Date(), by = null } = {}) {
+export function placeDrafts(root, opts = {}) {
+  const steps = placing(root, opts, { interrupted: false });
+  let s = steps.next();
+  while (!s.done) s = steps.next();
+  return s.value;
+}
+
+// ORD-0067 part 1 item 4: the same placement, for a window the owner may interrupt (Ctrl+C). Between the long steps the
+// event loop turns, so the signal is heard while the process can still undo what it wrote for the order not yet
+// recorded. Returns what placeDrafts returns, plus `interrupted`.
+export async function placeDraftsWatched(root, opts = {}) {
+  const state = { interrupted: false };
+  const stop = () => { state.interrupted = true; };
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'];
+  for (const s of signals) process.on(s, stop);
+  try {
+    const steps = placing(root, opts, state);
+    let s = steps.next();
+    while (!s.done) {
+      await new Promise((r) => setTimeout(r, 25));
+      s = steps.next();
+    }
+    return { ...s.value, interrupted: state.interrupted };
+  } finally {
+    for (const s of signals) process.off(s, stop);
+  }
+}
+
+const hasRecord = (root, id) => readEvents(root).some((e) => e.subject === id);
+
+// The placement, in steps: it yields after each long one (the suite, the start conditions of an order).
+// `onStep({ kind: 'order' | 'baseline_start' | 'baseline_end', id, i, n })` reports what it is doing.
+function* placing(root, { ids, now = new Date(), by = null, onStep = () => {} }, state) {
   const all = listDrafts(root);
   // Two drafts placed together are numbered in the order they are placed: the order of `ids` when it is given.
   const drafts = ids ? ids.map((i) => all.find((d) => d.id === i)).filter(Boolean) : all;
   const placed = [];
   const numbered = []; // topic → ID, for the topic drafts placed here
   const refused = drafts.filter((d) => !d.ok).map(({ id, problems }) => ({ id, problems }));
-  for (const d of drafts.filter((x) => x.ok)) {
+  const ready = drafts.filter((x) => x.ok);
+  // ORD-0067 part 1 item 3: the orders placed together share one suite call, and each records it as its baseline.
+  const suite = oneSuite(root);
+  for (const [index, d] of ready.entries()) {
+    if (state.interrupted) break;
     // ORD-0047 part 9: the next free ID at this moment, the project code included; a draft named with a number keeps it.
     const pid = d.topic ? nextOrderId(root) : d.id;
+    const at = { id: pid, i: index + 1, n: ready.length };
+    onStep({ kind: 'order', ...at });
     const targets = { [`.analucia/orders/${pid}.md`]: d.order, [`.analucia/verify/${pid}.json`]: d.verify, ...(d.rollback ? { [`.analucia/rollback/${pid}.md`]: d.rollback } : {}) };
+    const newBaseline = !existsSync(join(root, baselineRel(pid)));
+    // The long step runs before any file of this order is written: a window closed during it leaves nothing of it.
+    if (newBaseline && readProject(root)?.tests) {
+      onStep({ kind: 'baseline_start', ...at });
+      try { suite(); } catch { /* the preflight of the admission says why */ }
+      onStep({ kind: 'baseline_end', ...at });
+      yield;
+      if (state.interrupted) break;
+    }
     const before = existsSync(join(root, LOCK_REL)) ? readFileSync(join(root, LOCK_REL)) : null;
+    let recorded = false;
     try {
       const hashes = {};
       for (const [to, from] of Object.entries(targets)) {
@@ -313,15 +367,24 @@ export function placeDrafts(root, { ids, now = new Date(), by = null } = {}) {
         hashes[to] = hashLF(bytes);
       }
       writeLock(root, hashes, now);
-      admit(root, pid, { now });
+      const admission = admitReady(root, pid, { now, suite });
+      yield;
+      if (state.interrupted) break;
+      admitRecord(root, pid, admission.pins, { now });
+      recorded = true;
     } catch (x) {
       if (!x.code) throw x;
-      // Nothing half-placed: the copies and the lock entries of this draft are taken back; the draft stays.
-      for (const to of Object.keys(targets)) rmSync(join(root, to), { force: true });
-      if (before === null) rmSync(join(root, LOCK_REL), { force: true });
-      else writeFileSync(join(root, LOCK_REL), before);
       refused.push({ id: d.id, problems: [`${x.code} ${x.message}`] });
       continue;
+    } finally {
+      // ORD-0067 part 1 item 4, all or nothing: for an order the log does not know, the copies, their lock entries and the
+      // baseline written here are taken back, whatever stopped it; the draft stays.
+      if (!recorded && !hasRecord(root, pid)) {
+        for (const to of Object.keys(targets)) rmSync(join(root, to), { force: true });
+        if (before === null) rmSync(join(root, LOCK_REL), { force: true });
+        else writeFileSync(join(root, LOCK_REL), before);
+        if (newBaseline) rmSync(join(root, baselineRel(pid)), { force: true });
+      }
     }
     // ORD-0042 part 6: the owner's placement records the decision the draft carries (the key `decision:`), by itself.
     // ORD-0042 part 10: the business rules the owner saw before his confirmation are recorded with it.

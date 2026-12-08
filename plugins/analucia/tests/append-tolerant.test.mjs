@@ -40,8 +40,8 @@ test('appending a known event succeeds after an event of an unknown type, and th
   const hook = aos(root, ['hook', 'session-start'], JSON.stringify({ session_id: 's', source: 'startup', cwd: root }));
   assert.equal(hook.status, 0);
   assert.doesNotMatch(hook.stdout, /role\.declared was not recorded/);
-  // AMD-0007 §2: the role first, then the session.
-  assert.deepEqual(readLog(root).events.slice(-2).map((e) => e.type), ['role.declared', 'session.start']);
+  // AMD-0007 §2: the role first, then the session. ORD-0068 part 3: then the version its hooks run from.
+  assert.deepEqual(readLog(root).events.slice(-3).map((e) => e.type), ['role.declared', 'session.start', 'operation.logged']);
 });
 
 test('aos validate still reports the unknown type (full validation is unchanged)', () => {
@@ -60,11 +60,11 @@ test('the new event itself is still validated, and a broken chain still refuses 
   assert.throws(() => appendEvent(root, { type: 'operation.logged', actor: 'owner', subject: null, payload: { operation: 'x' } }), (x) => x.code === 'E_CHAIN');
 });
 
-test('the plugin version reads 0.20.0 everywhere it is declared', () => {
+test('the plugin version reads 0.25.0 everywhere it is declared', () => {
   const plugin = fileURLToPath(new URL('..', import.meta.url));
-  assert.equal(JSON.parse(readFileSync(join(plugin, '.claude-plugin', 'plugin.json'), 'utf8')).version, '0.20.0');
+  assert.equal(JSON.parse(readFileSync(join(plugin, '.claude-plugin', 'plugin.json'), 'utf8')).version, '0.25.0');
   const index = readFileSync(join(plugin, 'docs', 'INDEX.md'), 'utf8').split(/\r?\n/); // a CRLF checkout (core.autocrlf) is the same file
-  assert.equal(index[0], 'analucia docs for plugin version 0.20.0');
-  assert.match(index[2], /plugin `analucia` 0.20.0$/);
-  assert.match(readFileSync(join(plugin, 'README.md'), 'utf8'), /version 0\.20\.0\./);
+  assert.equal(index[0], 'analucia docs for plugin version 0.25.0');
+  assert.match(index[2], /plugin `analucia` 0.25.0$/);
+  assert.match(readFileSync(join(plugin, 'README.md'), 'utf8'), /version 0\.25\.0\./);
 });
