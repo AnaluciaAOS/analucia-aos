@@ -11,6 +11,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { orderBranch, trailerPattern } from './order-branch.mjs';
 
 export const ORDER_COMMIT = '{order_commit}';
 // Orders admitted with pins.plugin at or above this version get an error; older admitted orders a warning.
@@ -163,10 +164,11 @@ export function grepAsciiSeverity(events, orderId) {
   return plugin && versionAtLeast(plugin, GREP_ASCII_SINCE) ? 'error' : 'warning';
 }
 
-// The newest commit whose message has the trailer line "Analucia-Order: <id>" (full SHA), or null.
+// The newest commit whose message has the trailer line "Analucia-Order: <id>" (full SHA), or null. ORD-0064: searched in
+// the history of the order's branch, whatever the folder has checked out; in that of HEAD when the order has none.
 export function resolveOrderCommit(root, id) {
-  const pattern = `^Analucia-Order: ${id.replace(/[.]/g, '\\.')}$`;
-  const r = spawnSync('git', ['-C', root, 'log', '-n', '1', '--format=%H', `--grep=${pattern}`], { encoding: 'utf8' });
+  const ref = orderBranch(root, id)?.ref ?? 'HEAD';
+  const r = spawnSync('git', ['-C', root, 'log', '-n', '1', '--format=%H', `--grep=${trailerPattern(id)}`, ref, '--'], { encoding: 'utf8' });
   const sha = r.status === 0 ? r.stdout.trim() : '';
   return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }

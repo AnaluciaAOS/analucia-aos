@@ -1,14 +1,15 @@
 // ORD-0052 part 3 (OBS-248): the owner's real touches per order, by kind: { total, ask, sign, run_clicks, corrections,
-// other }; ESTADO and `aos status --metric` show the same figure, from the same function.
+// typed, other }; ESTADO and `aos status --metric` show the same figure, from the same function.
+// ORD-0069 part 1 (OBS-227): a message the owner types in the session of an open run is a touch of that order.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { touchOrdersOf, touchesOf } from '../lib/measures.mjs';
-import { appendEvent, logPath } from '../lib/log.mjs';
+import { appendEvent, logPath, readLog } from '../lib/log.mjs';
 
 const AOS = fileURLToPath(new URL('../bin/aos.mjs', import.meta.url));
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
@@ -17,7 +18,7 @@ const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root',
 
 const at = (min) => new Date(Date.UTC(2026, 10, 20, 15, 0, 0) + min * 60000).toISOString();
 const stamp = (rows) => rows.map(([type, actor, subject, min, payload = {}], i) => ({ id: `E${i}`, ts: at(min), type, actor, subject, payload }));
-const KINDS = ['ask', 'sign', 'run_clicks', 'corrections', 'other'];
+const KINDS = ['ask', 'sign', 'run_clicks', 'corrections', 'typed', 'other'];
 const sum = (t) => KINDS.reduce((n, k) => n + t[k], 0);
 
 test('an order with one run: the two moments of the owner plus one click is 3', () => {
@@ -29,7 +30,7 @@ test('an order with one run: the two moments of the owner plus one click is 3', 
     ['order.state_changed', 'owner', 'ORD-0001', 90, { to: 'closed' }],
     ['operation.logged', 'owner', null, 120, { operation: 'later' }], // after the signature: not counted
   ]);
-  assert.deepEqual(touchesOf(events, 'ORD-0001'), { total: 3, ask: 0, sign: 2, run_clicks: 1, corrections: 0, other: 0 });
+  assert.deepEqual(touchesOf(events, 'ORD-0001'), { total: 3, ask: 0, sign: 2, run_clicks: 1, corrections: 0, typed: 0, other: 0 });
   assert.equal(touchesOf(events, 'ORD-0002'), null, 'no decision, no measure');
 });
 
@@ -50,7 +51,7 @@ test('an order with three runs and an amendment after a failed run: three clicks
     ['order.state_changed', 'owner', 'ORD-0001', 50, { to: 'closed' }],
   ]);
   const t = touchesOf(events, 'ORD-0001');
-  assert.deepEqual(t, { total: 8, ask: 2, sign: 1, run_clicks: 3, corrections: 1, other: 1 });
+  assert.deepEqual(t, { total: 8, ask: 2, sign: 1, run_clicks: 3, corrections: 1, typed: 0, other: 1 });
   assert.equal(t.run_clicks, 3);
   assert.equal(t.corrections, 1);
   assert.equal(t.ask, 2, 'the decision and the ask he answered');
@@ -94,7 +95,7 @@ test('ESTADO and aos status --metric give the same figure; ESTADO lists the open
   const estado = aos(root, ['status', '--owner']);
   assert.equal(estado.status, 0, estado.stderr);
   for (const id of ['DEMO-0001', 'DEMO-0002']) {
-    const line = new RegExp(`^\\s*${id}: (\\d+) toques \\(meta 2\\): pedir (\\d+), firmar (\\d+), clics de corrida (\\d+), correcciones (\\d+)$`, 'm');
+    const line = new RegExp(`^\\s*${id}: (\\d+) toques \\(meta 2\\): pedir (\\d+), firmar (\\d+), clics de corrida (\\d+), correcciones (\\d+), mensajes escritos (\\d+)$`, 'm');
     const fromMetric = metric.stdout.match(line);
     const fromEstado = estado.stdout.match(line);
     assert.ok(fromMetric, metric.stdout);
@@ -102,6 +103,54 @@ test('ESTADO and aos status --metric give the same figure; ESTADO lists the open
     assert.deepEqual(fromMetric.slice(1), fromEstado.slice(1), 'the same figure, by the same function');
     assert.equal(fromEstado[4], '1', 'one run, one click');
   }
+});
+
+// The real prompt hook, on a project whose order DEMO-0001 has a run held by the session "holder".
+function projectWithRun() {
+  const root = mkdtempSync(join(tmpdir(), 'aos-typed-'));
+  const a = join(root, '.analucia');
+  for (const d of ['orders', 'verify', 'evidence']) mkdirSync(join(a, d), { recursive: true });
+  writeFileSync(join(a, 'project.json'), `${JSON.stringify({ wip_limit: 1, locale: 'es', project_code: 'DEMO' })}\n`);
+  writeFileSync(logPath(root), '');
+  appendEvent(root, { type: 'decision.recorded', actor: 'owner', subject: 'DEMO-0001', payload: { text: 'ok', orders: ['DEMO-0001'] } });
+  appendEvent(root, { type: 'run.started', actor: 'executor', subject: 'DEMO-0001', agent: { session: 'holder' }, payload: { run: 1 } });
+  return root;
+}
+const prompt = (root, session, text) => {
+  const r = spawnSync(process.execPath, [AOS, 'hook', 'user-prompt', '--root', root], { encoding: 'utf8', env, input: JSON.stringify({ session_id: session, prompt: text, hook_event_name: 'UserPromptSubmit' }) });
+  assert.equal(r.status, 0, r.stderr);
+};
+const touches = (root) => touchesOf(readLog(root).events, 'DEMO-0001');
+
+test('a message the owner types in the session of an open run counts once, and its text is not in the log', () => {
+  const root = projectWithRun();
+  const before = touches(root);
+  prompt(root, 'holder', 'una frase que no debe quedar guardada');
+  assert.deepEqual({ typed: touches(root).typed, total: touches(root).total }, { typed: 1, total: before.total + 1 });
+  const recorded = readLog(root).events.filter((e) => e.payload?.operation === 'owner.typed');
+  assert.deepEqual(recorded.map((e) => [e.type, e.actor, e.subject, e.payload]), [['operation.logged', 'owner', 'DEMO-0001', { operation: 'owner.typed', session: 'holder' }]]);
+  assert.ok(!readFileSync(logPath(root), 'utf8').includes('no debe quedar'));
+  prompt(root, 'holder', 'mira esto:\n<pasted_content id="1">error</pasted_content id="1">');
+  prompt(root, 'holder', '<pasted_content id="2">solo un pegado suyo</pasted_content id="2">');
+  assert.equal(touches(root).typed, 3);
+});
+
+test('not counted: the card, a session with no run, what the application sends, and a word already recorded', () => {
+  const root = projectWithRun();
+  const excluded = {
+    'the card: the first prompt arrives before the session holds the run': ['card-session', 'You are the executor of this project. Work only on DEMO-0001.'],
+    'a task notification': ['holder', '<task-notification>\n<task-id>a</task-id>\n</task-notification>'],
+    'two tagged blocks': ['holder', '<system-reminder>x</system-reminder>\n<ci-monitor-event pr="1">y</ci-monitor-event>'],
+    'a system notification': ['holder', '[SYSTEM NOTIFICATION - NOT USER INPUT] a task ended'],
+    'a word of the owner': ['holder', 'avanza'],
+  };
+  for (const [name, [session, text]] of Object.entries(excluded)) {
+    prompt(root, session, text);
+    assert.equal(touches(root).typed, 0, name);
+  }
+  appendEvent(root, { type: 'operation.logged', actor: 'system', subject: 'DEMO-0001', payload: { operation: 'run.handoff' } });
+  prompt(root, 'holder', 'sigue');
+  assert.equal(touches(root).typed, 0, 'a run handed off is held by no session');
 });
 
 test('touchOrdersOf: each open order and the last three closed ones', () => {

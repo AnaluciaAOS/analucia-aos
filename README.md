@@ -13,8 +13,14 @@ Analucia AOS is a loop for software work: the owner decides, sees everything and
 It is a plugin for Claude Code. The marketplace is `analucia-aos` (`.claude-plugin/marketplace.json`), and its plugin `analucia` lives in `plugins/analucia/`. In the folder of your project:
 
 ```
-claude plugin marketplace add AnaluciaAOS/analucia-aos
+claude plugin marketplace add https://github.com/AnaluciaAOS/analucia-aos.git
 claude plugin install analucia@analucia-aos --scope project
+```
+
+The first command takes the full HTTPS address, which does not depend on an SSH key. The website shows the short form, which names the same marketplace:
+
+```
+claude plugin marketplace add AnaluciaAOS/analucia-aos
 ```
 
 Claude Code applies a repository's settings only after you accept the workspace trust dialog.
@@ -49,7 +55,13 @@ All commands, error pages and spec versions are listed in [`plugins/analucia/doc
 
 ## The plugin governs this repository
 
-`.claude/settings.json` (written by `aos permissions write`) declares this repository's marketplace and enables the plugin for every session opened here. It holds the permission profile too: edits inside the repo, `node`, and read-only `git` and shell commands are allowed. `git push` asks. Force pushes, `git reset --hard`, `rm -rf` and reading `.env`, `.env.*`, `*.pem` and `*.key` are denied. Your personal local settings file in `.claude/` stays untracked and is never touched.
+`.claude/settings.json` (written by `aos init` and `aos permissions write`) declares this repository's marketplace and enables the plugin for every session opened here. It holds the permission profile too, and the generated profile is broad: it allows every use of the Bash, PowerShell, Edit and Write tools and has no `ask` rule, so under it a `git push`, an install, a network command or the deletion of a single file runs without a question. Rules from your other settings files and the settings of Claude Code itself are not part of this profile.
+
+> **Writing the profile empties the `ask` list of the file it writes, including the confirmations you added yourself.** Note them before you run `aos init` or `aos permissions write`. Your other settings and your own `allow` and `deny` rules are kept.
+
+The profile denies: force pushes, a push that names `main` or `master`, `git reset --hard`, recursive deletes, database clients and migration commands, reading `.env`, `.env.*`, `*.pem` and `*.key` files, and reading or editing the paths you declare as never leaving the project. These rules match the text of a command and are not a sandbox: the same action written another way can pass them. In an agent session, the pre-push hook that `aos init` installs also refuses a push that updates a protected branch.
+
+Your local settings file in `.claude/` is written only by `aos permissions write --local` and by the owner's PERMISOS button, which asks for a typed word; the same rule about `ask` applies to it.
 
 To turn it off: `claude plugin disable analucia@analucia-aos --scope project`.
 

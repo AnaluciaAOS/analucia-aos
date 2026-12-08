@@ -25,6 +25,18 @@ Un ejemplo que diste para explicar algo no es una regla hasta que tú la confirm
 
 <Solo lo que ya decidiste dejar fuera. Si falta tu decisión sobre algo, no va aquí: va abajo, en Decisiones.>
 
+## Defectos
+
+<Lo que está mal y falta corregir, una cosa por línea; si no hay, escribe: Ninguno.>
+
+## Límites por diseño
+
+<Lo que no hace porque así se decidió, una cosa por línea; si no hay, escribe: Ninguno.>
+
+## No verificado
+
+<Lo que nadie ha comprobado todavía, una cosa por línea; si no hay, escribe: Ninguno.>
+
 ## Estado
 
 <Solo el estado, en una línea (por ejemplo: pendiente de tu revisión). Es lo único que puede cambiar después de que apruebes sin anular tu aprobación; todo lo demás se termina antes de pedir la revisión.>

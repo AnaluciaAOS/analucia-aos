@@ -15,6 +15,7 @@ import { handoffRel } from './handoff.mjs';
 import { verify } from './lifecycle.mjs';
 import { logPath, readLog, verifyChain } from './log.mjs';
 import { nextStep } from './next.mjs';
+import { pushPlacement } from './placement-push.mjs';
 import { RuleError, replay } from './state.mjs';
 import { parseFrontMatter } from './validate.mjs';
 import { quotaState, quotaWarning } from './weekly-quota.mjs';
@@ -67,7 +68,10 @@ function placeAndCommit(root, ids, now) {
   if (r.placed.length && spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8' }).stdout.trim() === 'true') {
     const paths = ['.analucia/events.jsonl', '.analucia/director.lock', ...r.placed.flatMap((id) => [`.analucia/orders/${id}.md`, `.analucia/verify/${id}.json`])];
     spawnSync('git', ['-C', root, 'add', '--', ...paths], { encoding: 'utf8' });
-    spawnSync('git', ['-C', root, 'commit', '-q', '-F', '-', '--', ...paths], { input: `Dispatcher: ${r.placed.join(', ')} placed (owner decision recorded)\n`, encoding: 'utf8' });
+    const commit = spawnSync('git', ['-C', root, 'commit', '-q', '-F', '-', '--', ...paths], { input: `Dispatcher: ${r.placed.join(', ')} placed (owner decision recorded)\n`, encoding: 'utf8' });
+    // ORD-0071 part 1 (OBS-289): the placement commit reaches GitHub.
+    const push = pushPlacement(root, r.placed, { commit });
+    if (push) return { ...r, push };
   }
   return r;
 }
@@ -97,6 +101,8 @@ export function briefFor(root, step) {
     `1. Read .analucia/orders/${id}.md, its amendments (.analucia/amendments/), .analucia/verify/${id}.json and .analucia/evidence/${id}/report.md${step.key === 'next.take_run' ? `, and ${handoffRel(id)}` : ''}.`,
     `2. Your first command: ${aos} ${first}`,
     `3. Do the work; commit and push at the end of each part; every code commit ends with the trailer line "Analucia-Order: ${id}".`,
+    // ORD-0067 part 2 (OBS-283): waiting for the suite costs no context.
+    `The whole suite ("${aos} check suite ${id}"): start it as one background command, end your turn, and read its summary only when it ends; never poll it, never read the log (.analucia/evidence/${id}/suite.log) while it runs. When it has ended, record the task stopped with one TaskStop before "run finish".`,
     `4. Write .analucia/evidence/${id}/report.md, run "${aos} report check ${id}", then "${aos} run finish ${id} --outcome <outcome> --evidence .analucia/evidence/${id}/report.md".`,
     `5. After "run finish", if "${aos} dispatch --brief" names a next run, propose that session through the application's new-session card (its name, model and brief); the owner clicks it. Never start a run yourself.`,
     ...(quota ? [quota] : []),
@@ -129,7 +135,8 @@ export function planNext(root, { session = null } = {}) {
     if (orders[orderIdOf(step.vars)]?.waiting) return { action: 'wait', step, why: 'owner_step' };
     // An open run is taken only when its session ended; otherwise another session works on it and nothing is proposed.
     const open = openRuns(events)[0];
-    const ended = open?.session && events.some((e) => e.type === 'session.end' && e.payload?.session === open.session);
+    // ORD-0068 part 3: a run handed off is proposed too.
+    const ended = open?.released || (open?.session && events.some((e) => e.type === 'session.end' && e.payload?.session === open.session));
     if (!ended) return { action: 'wait', step, why: 'run_open' };
     return { action: 'session', step: { ...step, key: 'next.take_run', vars: { ...step.vars, session: open.session ?? '' } }, take: true };
   }
@@ -195,7 +202,7 @@ export function dispatch(root, { now = () => new Date(), dryRun = false, maxStep
       if (plan.action === 'place') {
         if (dryRun) { did.push({ would_place: plan.ids }); return { stopped: 'dry_run', did }; }
         const r = placeAndCommit(root, plan.ids, now());
-        did.push({ placed: r.placed, refused: r.refused.map((x) => x.id) });
+        did.push({ placed: r.placed, refused: r.refused.map((x) => x.id), ...(r.push ? { push: r.push } : {}) });
         if (!r.placed.length) return { stopped: 'place_refused', did };
         continue;
       }

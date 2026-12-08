@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
+import { halfPlacedChange } from './half-placed.mjs';
 import { insteadOf, ownerCommandProblem } from './owner-steps.mjs';
 import { decisionsProblem, reviewState } from './review.mjs';
 import { RuleError } from './state.mjs';
@@ -127,7 +128,8 @@ export function uncommittedFiles(root) {
   const r = git(root, ['status', '--porcelain', '--untracked-files=all']);
   if (r.status !== 0) return [];
   return r.stdout.split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^"|"$/g, '').replace(/ -> .*$/, ''))
-    .filter((p) => p !== '.analucia/events.jsonl');
+    // ORD-0067 part 1 item 7: what a half-placed order left is not this run's to commit.
+    .filter((p) => p !== '.analucia/events.jsonl' && !halfPlacedChange(root, p));
 }
 
 // The documents for the owner that the order names: `owner_review: [paths]` in its verify file, or an

@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { enums } from './enums.mjs';
 import { openRunOf, removeHandoff } from './handoff.mjs';
+import { guardedBy } from './update.mjs';
 import { checkLock, hashLF, readLock } from './lock.mjs';
+import { halfPlacedHint } from './half-placed.mjs';
 import { appendEvent, readLog, timestampFor } from './log.mjs';
 import { declaredDirector } from './session-names.mjs';
 import { aosCommand } from './cli.mjs';
@@ -28,6 +30,7 @@ import { nextId } from './ids.mjs';
 import { startProfileWarnings } from './order-linter.mjs';
 import { changedTests } from './check-library.mjs';
 import { cutLine, outputOf, runLimited } from './check-limit.mjs';
+import { currentBranch, headCommit, switchToOrderBranch } from './order-branch.mjs';
 
 const orderPath = (root, id) => join(root, '.analucia', 'orders', `${id}.md`);
 const PLUGIN_JSON = fileURLToPath(new URL('../.claude-plugin/plugin.json', import.meta.url));
@@ -76,7 +79,7 @@ export function verifyFileOf(root, id) {
 // Runs the `preflight` checks of the order's verify file on the tree as it is. It changes no state and writes no
 // event: only its output, under the order's evidence folder. Returns { has: false } when the verify file has no
 // preflight, else { has: true, results, passed, failed: [names], evidence }.
-export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, optional = false } = {}) {
+export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, optional = false, suite } = {}) {
   const rel = verifyFileOf(root, id);
   // An order admitted or started without a verify file has no start condition to try: as before this part.
   if (!rel && optional) return { has: false, file: null };
@@ -102,7 +105,7 @@ export function runPreflight(root, id, { now = new Date(), onCheck = () => {}, o
   // preflight, on the tree as it is before the work: once per order (an existing baseline is never overwritten).
   if (!topicDraft && readProject(root)?.tests && !existsSync(join(root, baselineRel(id)))) {
     try {
-      const b = testsBaseline(root, id, { now });
+      const b = testsBaseline(root, id, { now, run: suite });
       builtin.push({ name: 'tests baseline', passed: true, detail: `${b.ran} test(s) recorded in ${b.path}; ${b.failing.length} already failing` });
     } catch (x) {
       builtin.push({ name: 'tests baseline', passed: false, detail: `the tests of the project did not run: ${x.message}` });
@@ -148,7 +151,15 @@ export function requirePreflight(root, id, opts = {}) {
 }
 
 // aos admit (SPEC-0003 §5): the director admits a locked, valid order and pins the versions it is governed by.
-export function admit(root, id, { now = new Date(), pluginVersion = currentPluginVersion() } = {}) {
+export function admit(root, id, opts = {}) {
+  const ready = admitReady(root, id, opts);
+  admitRecord(root, id, ready.pins, opts);
+  return ready;
+}
+
+// ORD-0067 part 1: the two halves of an admission. Everything that can take long or fail comes first and writes nothing in
+// the log; the record is written by admitRecord. `suite`: the one suite call several orders placed together share.
+export function admitReady(root, id, { now = new Date(), pluginVersion = currentPluginVersion(), suite } = {}) {
   const rel = `.analucia/orders/${id}.md`;
   const p = orderPath(root, id);
   if (!existsSync(p)) throw new RuleError('E_NO_ORDER', `no order file ${rel}; the director writes it first`);
@@ -171,12 +182,14 @@ export function admit(root, id, { now = new Date(), pluginVersion = currentPlugi
   const { events } = readLog(root);
   if (replay(events).records[id]) throw new RuleError('E_RECORD_EXISTS', `${id} already exists in the event log`);
   // ORD-0041 part 4 (AMD-0015 §4): the start conditions of the order are tried before it is admitted.
-  const preflight = requirePreflight(root, id, { now, optional: true });
-  const pins = { plugin: pluginVersion, specs: specVersions(root) };
+  const preflight = requirePreflight(root, id, { now, optional: true, suite });
+  return { pins: { plugin: pluginVersion, specs: specVersions(root) }, preflight };
+}
+
+export function admitRecord(root, id, pins, { now = new Date() } = {}) {
   appendEvent(root, { type: 'record.created', actor: 'director', subject: id, payload: { pins } }, { now });
   appendEvent(root, { type: 'order.state_changed', actor: 'director', subject: id, payload: { from: 'draft', to: 'ready' } }, { now });
   appendEvent(root, { type: 'order.state_changed', actor: 'director', subject: id, payload: { from: 'ready', to: 'queued' } }, { now });
-  return { pins, preflight };
 }
 
 // High risk: the order names .analucia/rollback/ORD-NNNN.md, the file exists and the lock lists it.
@@ -249,6 +262,9 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
     payload.version_skew = { pinned: pins.plugin, current };
     warnings.push(`${id} was admitted with plugin ${pins.plugin}; running with ${current}. It stays governed by its pins (SPEC-0003 §5)`);
   }
+  // ORD-0068 part 3 item 1: the run records the version of the hooks that guard it, when the repository's copy differs.
+  const guarded = guardedBy(root, events, agent?.session);
+  if (guarded) payload.guarded_by = { hooks: guarded.hooks, repo: guarded.repo };
   // ORD-0041 part 4 (AMD-0015 §4): the preflight runs again. When a check fails nothing starts: no run.started is
   // written and no attempt is consumed, so a missing prerequisite never costs an attempt.
   requirePreflight(root, id, { now, optional: true });
@@ -261,7 +277,7 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
   if (profile.length) {
     appendEvent(root, { type: 'operation.logged', actor: 'system', subject: id, agent, payload: { operation: 'profile.preflight', run: attempts + 1, warned: profile.map((h) => ({ command: h.command, rule: h.rule, kind: h.kind, part: h.part })) } }, { now });
   }
-  return { run: attempts + 1, budget, line, tier, warnings, rework, profile };
+  return { run: attempts + 1, budget, line, tier, warnings, rework, profile, guarded };
 }
 
 // AMD-0005 §2: the executor pauses an active order. The open run ends with outcome `blocked`, then the order
@@ -371,11 +387,28 @@ export function runTake(root, id, { agent, now = new Date() } = {}) {
   const session = typeof agent?.session === 'string' && agent.session ? agent.session : null;
   if (!session) throw new RuleError('E_MISSING_FIELD', 'the calling session is not known (no session id in the environment), so the run cannot be given to it; run "aos run take" from the session that goes on with the order');
   const run = open.event.payload?.run ?? null;
-  if (open.session === session) return { run, session, from: session, taken: false };
+  if (open.session === session && !open.released) return { run, session, from: session, taken: false };
   // ORD-0052 part 2: a closed session takes no run. Part 1: a run whose session is live is not taken.
   refuseIfLiveSession(events, open, id, session, now);
-  appendEvent(root, { type: 'operation.logged', actor: 'executor', subject: id, agent, payload: { operation: 'run.take', run, session, from: open.session } }, { now });
-  return { run, session, from: open.session, taken: true };
+  const guarded = guardedBy(root, events, session); // ORD-0068 part 3 item 1
+  appendEvent(root, { type: 'operation.logged', actor: 'executor', subject: id, agent, payload: { operation: 'run.take', run, session, from: open.session, ...(guarded ? { guarded_by: { hooks: guarded.hooks, repo: guarded.repo } } : {}) } }, { now });
+  return { run, session, from: open.session, taken: true, guarded };
+}
+
+// ORD-0068 part 3 item 3 (OBS-285): `aos run handoff` lets go of the open run, so the next `aos run take` is accepted
+// even while this session is live. The first take owns the run again. A live owner's run is let go only by its owner.
+// { run, session, released: false } when it was already let go. The handoff the PreCompact hook writes never calls this.
+export function releaseRun(root, id, { agent, now = new Date() } = {}) {
+  const { events } = readLog(root);
+  const open = openRunOf(events, id);
+  if (!open) throw new RuleError('E_TRANSITION', `${id} has no open run, so there is nothing to hand off`);
+  const caller = typeof agent?.session === 'string' && agent.session ? agent.session : null;
+  const run = open.event.payload?.run ?? null;
+  const session = open.session ?? caller;
+  if (open.released) return { run, session, released: false };
+  if (caller) refuseIfLiveSession(events, open, id, caller, now);
+  appendEvent(root, { type: 'operation.logged', actor: 'executor', subject: id, agent, payload: { operation: 'run.handoff', run, session } }, { now });
+  return { run, session, released: true };
 }
 
 // ORD-0043 part 4: the fixed line of the report, `Work: complete` or `Work: not complete`. Null when it has none.
@@ -383,9 +416,15 @@ export const workLine = (text) => /^Work: (complete|not complete)$/m.exec(String
 
 const NEXT_STATE = { done: 'delivered', blocked: 'blocked', needs_decision: 'blocked', budget_exhausted: 'queued', parts_cap: 'queued', failed: 'queued' };
 
-export function runFinish(root, id, { outcome, evidence, blockedBy, reason, now = new Date(), agent } = {}) {
+export function runFinish(root, id, { outcome, evidence, blockedBy, reason, now = new Date(), agent, onSwitch = () => {} } = {}) {
   if (!enums.run_outcomes.includes(outcome)) throw new RuleError('E_OUTCOME_ENUM', `--outcome ${JSON.stringify(outcome)} is not one of: ${enums.run_outcomes.join(', ')}`);
   if (!evidence) throw new RuleError('E_MISSING_FIELD', '--evidence <path> is required');
+  // ORD-0064: a delivered order waits on its own branch. The switch comes first, so that everything below reads the
+  // tree of the order; a folder that cannot switch is refused here, before anything is recorded.
+  if (outcome === 'done') {
+    const switched = switchToOrderBranch(root, id, 'E_RUN_BRANCH');
+    if (switched) onSwitch(switched);
+  }
   if (!existsSync(join(root, evidence))) throw new RuleError('E_FILE_MISSING', `evidence file ${evidence} does not exist`);
   const budget = readOrderBudget(root, id);
   const { events } = readLog(root);
@@ -466,11 +505,14 @@ export function findBash() {
 
 // `onSample(s, total)` and `onCheck(result)` report progress while the checks run (ORD-0011), so a long
 // verification is visibly alive; the CLI prints them as they come.
-export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck = () => {}, limitMs } = {}) {
+export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck = () => {}, onSwitch = () => {}, limitMs } = {}) {
   const started = fixedNow ?? new Date();
+  // ORD-0064: the checks run on the tree of the order's branch, and the folder stays on it while the order is in review.
+  const switched = switchToOrderBranch(root, id, 'E_VERIFY_BRANCH');
+  if (switched) onSwitch(switched);
   const changed = checkLock(root);
   if (changed.length) {
-    throw new RuleError('E_DIRECTOR_FILE_CHANGED', `director files differ from .analucia/director.lock: ${changed.map((c) => `${c.path} (${c.problem})`).join(', ')}. Only the director may change them and refresh the lock`);
+    throw new RuleError('E_DIRECTOR_FILE_CHANGED', `director files differ from .analucia/director.lock: ${changed.map((c) => `${c.path} (${c.problem})`).join(', ')}. Only the director may change them and refresh the lock.${halfPlacedHint(root, changed.filter((c) => c.problem === 'missing').map((c) => c.path))}`);
   }
   const vrel = `.analucia/verify/${id}.json`;
   const vpath = join(root, vrel);
@@ -493,6 +535,8 @@ export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck =
   const repeated = [];
   const report = [`# aos verify ${id} at ${timestampFor(root, started)}`, '', 'director lock: intact', `shell: ${bash}`, `risk: ${tier ?? 'none (admitted before SPEC-0003)'} · samples: ${samples}`, ''];
   if (warning) report.push(`warning: ${warning}`, '');
+  const head = headCommit(root); // ORD-0064: the branch and the commit whose tree is verified
+  if (head) report.push(`verified: branch ${currentBranch(root) ?? '(detached HEAD)'}, commit ${head}`, '');
   // ORD-0034 §4: {order_commit} is the newest commit with the trailer "Analucia-Order: <id>", resolved once.
   const orderCommit = checks.some((c) => usesOrderCommit(c.run)) ? resolveOrderCommit(root, id) : null;
   if (orderCommit) report.push(`${ORDER_COMMIT} = ${orderCommit}`, '');

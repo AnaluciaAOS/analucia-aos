@@ -3,13 +3,34 @@
 // tree and records every test and whether it passed; `aos tests compare <ID>` runs them again and fails on any test that
 // passed in the baseline and fails now, wherever it is. A test that already failed is listed apart and does not fail it.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readProject } from './cost.mjs';
 import { slowestTests } from './check-limit.mjs';
 
 const evidenceDir = (root, id) => join(root, '.analucia', 'evidence', id);
 export const baselineRel = (id) => `.analucia/evidence/${id}/tests-baseline.json`;
+
+// ORD-0068 part 4 (OBS-269): the `tests` key a project without one is offered at setup, from the runner it shows: a
+// `test` script of package.json, or files that use `node --test`. Null when none is recognised. It writes nothing.
+export function proposeTests(root) {
+  const NODE = 'node --test --test-reporter=tap';
+  try {
+    const script = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test;
+    if (script && !/no test specified/i.test(script)) {
+      if (!/^\s*node\s+--test(?=\s|$)/.test(script)) return { command: 'npm test', report: 'tap' };
+      return { command: /--test-reporter/.test(script) ? script.trim() : script.trim().replace(/^node\s+--test/, NODE), report: 'tap' };
+    }
+  } catch { /* no package.json */ }
+  const r = spawnSync('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  let files = r.status === 0 ? r.stdout.split('\n') : [];
+  if (r.status !== 0) {
+    try { files = readdirSync(root, { recursive: true }).map((f) => String(f).replace(/\\/g, '/')); } catch { files = []; }
+  }
+  const usesNode = files.filter((f) => !/(^|\/)(node_modules|\.analucia)\//.test(f) && /(\.(test|spec)\.[cm]?js|(^|\/)tests?\/[^/]+\.[cm]?js)$/.test(f))
+    .some((f) => { try { return /['"]node:test['"]/.test(readFileSync(join(root, f), 'utf8')); } catch { return false; } });
+  return usesNode ? { command: NODE, report: 'tap' } : null;
+}
 
 // The tests of a TAP stream: { name: 'pass' | 'fail' | 'skip' }. Subtests are named by their path ("a > b").
 export function parseTap(text) {
@@ -55,23 +76,32 @@ export function runProjectTests(root) {
   if (!cfg) throw Object.assign(new Error('project.json has no "tests" key: { "command": "…", "report": "tap" | "junit:<path>" }'), { code: 'E_FIELD_TYPE' });
   const t0 = Date.now();
   const r = spawnSync(cfg.command, { cwd: root, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 60 * 60000 }); // ORD-0053 part 2: the suite has 60 minutes, as its check
+  const output = `${r.stdout ?? ''}${r.stderr ?? ''}`; // ORD-0067 part 2: the whole of what the run printed
+  const failed = (message) => Object.assign(new Error(message), { output });
   let tests;
   if (cfg.report === 'tap') tests = parseTap(r.stdout ?? '');
   else {
     const file = join(root, cfg.report.slice('junit:'.length));
-    if (!existsSync(file)) throw new Error(`the command did not write ${cfg.report.slice('junit:'.length)}`);
+    if (!existsSync(file)) throw failed(`the command did not write ${cfg.report.slice('junit:'.length)}`);
     tests = parseJunit(readFileSync(file, 'utf8'));
   }
-  if (!Object.keys(tests).length) throw new Error(`the command wrote no test result in the ${cfg.report.split(':')[0]} format (exit ${r.status ?? 'none'}): ${`${r.stderr ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
-  return { tests, exit: r.status, ran: Object.keys(tests).length, ms: Date.now() - t0, slowest: cfg.report === 'tap' ? slowestTests(r.stdout ?? '') : [] };
+  if (!Object.keys(tests).length) throw failed(`the command wrote no test result in the ${cfg.report.split(':')[0]} format (exit ${r.status ?? 'none'}): ${`${r.stderr ?? ''}`.trim().split('\n').slice(-3).join(' ')}`);
+  return { tests, exit: r.status, ran: Object.keys(tests).length, ms: Date.now() - t0, slowest: cfg.report === 'tap' ? slowestTests(r.stdout ?? '') : [], output };
 }
 
 // ORD-0060 part 1: the last whole-suite call of an order, written by `aos check suite`: { order, recorded, ran, passed,
 // failed }. A report that states a suite total is compared with it (lib/report.mjs).
 export const suiteCallRel = (id) => `.analucia/evidence/${id}/suite-last.json`;
+// ORD-0067 part 2 (OBS-283): the whole output of the last `aos check suite` of an order, so that nobody needs it printed.
+export const suiteLogRel = (id) => `.analucia/evidence/${id}/suite.log`;
+export function writeSuiteLog(root, id, output) {
+  mkdirSync(evidenceDir(root, id), { recursive: true });
+  writeFileSync(join(root, suiteLogRel(id)), String(output ?? ''));
+  return suiteLogRel(id);
+}
 export function recordSuiteCall(root, id, run, { now = new Date() } = {}) {
   const statuses = Object.values(run.tests);
-  const call = { order: id, recorded: now.toISOString(), ran: run.ran, passed: statuses.filter((s) => s === 'pass').length, failed: statuses.filter((s) => s === 'fail').length };
+  const call = { order: id, recorded: now.toISOString(), ran: run.ran, passed: statuses.filter((s) => s === 'pass').length, failed: statuses.filter((s) => s === 'fail').length, ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}) };
   mkdirSync(evidenceDir(root, id), { recursive: true });
   writeFileSync(join(root, suiteCallRel(id)), `${JSON.stringify(call, null, 2)}\n`);
   return call;
@@ -80,11 +110,40 @@ export function lastSuiteCall(root, id) {
   try { return JSON.parse(readFileSync(join(root, suiteCallRel(id)), 'utf8')); } catch { return null; }
 }
 
-// Records the baseline. Returns { path, ran, failing }.
-export function testsBaseline(root, id, { now = new Date() } = {}) {
-  const run = runProjectTests(root);
+// ORD-0067 part 1: how long the last recorded suite call of this project took, in milliseconds, over the suite calls and
+// the baselines of every order; null when no record says it.
+export function lastSuiteMs(root) {
+  let dirs = [];
+  try { dirs = readdirSync(join(root, '.analucia', 'evidence')); } catch { return null; }
+  let last = null;
+  for (const id of dirs) {
+    for (const rel of [suiteCallRel(id), baselineRel(id)]) {
+      let r;
+      try { r = JSON.parse(readFileSync(join(root, rel), 'utf8')); } catch { continue; }
+      if (Number.isFinite(r?.ms) && (!last || String(r.recorded) > String(last.recorded))) last = r;
+    }
+  }
+  return last ? last.ms : null;
+}
+
+// ORD-0067 part 1: one suite call for everything that asks it: it runs the first time; the same result (or the same
+// failure) is given back after.
+export function oneSuite(root) {
+  let held = null;
+  return () => {
+    if (!held) {
+      try { held = { run: runProjectTests(root) }; } catch (error) { held = { error }; }
+    }
+    if (held.error) throw held.error;
+    return held.run;
+  };
+}
+
+// Records the baseline. Returns { path, ran, failing }. `run`: gives the suite result (default: the suite runs now).
+export function testsBaseline(root, id, { now = new Date(), run: suite = () => runProjectTests(root) } = {}) {
+  const run = suite();
   mkdirSync(evidenceDir(root, id), { recursive: true });
-  writeFileSync(join(root, baselineRel(id)), `${JSON.stringify({ order: id, recorded: now.toISOString(), tests: run.tests }, null, 2)}\n`);
+  writeFileSync(join(root, baselineRel(id)), `${JSON.stringify({ order: id, recorded: now.toISOString(), ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}), tests: run.tests }, null, 2)}\n`);
   return { path: baselineRel(id), ran: run.ran, failing: Object.entries(run.tests).filter(([, s]) => s === 'fail').map(([n]) => n) };
 }
 

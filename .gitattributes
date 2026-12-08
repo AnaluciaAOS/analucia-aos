@@ -15,3 +15,5 @@
 *.zip binary
 # The marketplace file is LF on every checkout (ORD-0044).
 .claude-plugin/*.json text eol=lf
+# Windows launchers keep CRLF on every checkout (ORD-0067).
+*.cmd text eol=crlf

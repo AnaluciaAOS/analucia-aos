@@ -185,11 +185,11 @@ document.addEventListener('DOMContentLoaded', function () {
       </ul>
 
       <figure class="panel" aria-labelledby="flow-title">
-        <figcaption><span class="kicker" id="flow-title">The loop at a glance · your two touches</span></figcaption>
+        <figcaption><span class="kicker" id="flow-title">The loop at a glance · the target: your two touches</span></figcaption>
         <div class="flow-scroll">
           <svg class="loopd" id="loop-diagram" viewBox="0 0 680 396" role="img" aria-labelledby="loop-svg-t loop-svg-d" focusable="false">
-            <title id="loop-svg-t">The loop with your two touches</title>
-            <desc id="loop-svg-d">Rules of the loop govern every step. The orchestrator runs the order, the run, the verification and the signature with CLOSE and MERGE. Touch one: you ask. Touch two: you sign. Observations turn every failure into a test or a rule. Metrics per order show touches and active time. The cost in money is not shown yet.</desc>
+            <title id="loop-svg-t">The loop with the target of your two touches</title>
+            <desc id="loop-svg-d">Rules of the loop govern every step. The orchestrator runs the order, the run, the verification and the signature with CLOSE and MERGE. Touch one: you ask. Touch two: you sign. Two touches are the target: ESTADO shows the real count of each order. Observations turn every failure into a test or a rule. Metrics per order show touches and active time. The cost in money is not shown yet.</desc>
             <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M2 1L8 5L2 9" class="ar"/></marker></defs>
             <rect class="b rules" x="40" y="20" width="600" height="56" rx="8"/>
             <text x="340" y="38" class="h">Loop rules</text><text x="340" y="58" class="s">plugin, AGENTS.md, specs · govern every step</text>
@@ -304,7 +304,7 @@ Document: Hosting options for the new app (order ORD-0018)
               <li><strong>Node.js LTS</strong>, a free program the Loop uses internally, installed once. On nodejs.org, on Windows choose the “Windows Installer (.msi)” button and accept the defaults; on macOS use the macOS installer, and on Linux your system's package or the prebuilt download. Check: <code id="c-node">node --version</code> <button type="button" class="copy" data-copy="c-node" hidden>Copy</button></li>
               <li><strong>Claude Code</strong>, signed in.</li>
               <li><strong>The Claude desktop app</strong>, only if you want a chat with a connected folder.</li>
-              <li><strong>An empty project folder.</strong></li>
+              <li><strong>An empty project folder.</strong> Or the folder of a project already under way: see the note under the steps.</li>
             </ul>
             <p class="small">You do not need Chocolatey, Visual Studio, Python or Docker.</p>
           </div>
@@ -314,6 +314,7 @@ Document: Hosting options for the new app (order ORD-0018)
             <li><div>Open Claude Code in that same folder<span class="hint">Not in a subfolder: the plugin loads its guards only in the folder where it was installed. In a folder that is not set up yet, the first message says that the plugin is installed and the folder is not set up, and gives the exact aos init command to run. “Status:” appears only in a folder already set up.</span></div></li>
             <li><div>Answer the setup<span class="hint">aos init asks 15 closed questions in 3 blocks, with your progress and the time left: about 5 minutes. The first question chooses the language. A summary comes at the end, and nothing is written until you type CONFIRM.</span></div></li>
           </ol>
+          <p class="small" id="adopt"><strong>A project already under way?</strong> With more than 20 commits or more than 50 tracked files, the setup ends with a read-only audit (<code>aos adopt</code>): findings, what could not be checked, and proposed orders. It changes nothing in your files; it writes only its own report and one entry in the record.</p>
           <p class="sr-only" id="copy-status" aria-live="polite"></p>
           <div class="actions" data-contact style="margin-top:30px"><a class="btn" href="mailto:hello@analuciaaos.com?subject=30-minute%20call">Book a 30-minute call</a>
             <span class="mailcopy"><span class="addr" id="addr-start">hello@analuciaaos.com</span> <button type="button" class="copy" data-copy-email="addr-start" hidden>Copy email</button></span></div>
@@ -323,6 +324,34 @@ Document: Hosting options for the new app (order ORD-0018)
           <p>It does not write your strategy and it does not make a weak idea good. It does not replace review of what ships to real customers. It needs Claude Code today. Prices are not set yet; the core is free to use.</p>
           <p class="contact">Questions? <a href="mailto:hello@analuciaaos.com">hello@analuciaaos.com</a></p>
         </aside>
+      </div>
+      <div id="setup">
+        <h3 class="sub" id="h-setup">First-time setup, in order</h3>
+        <p><code>aos</code> stands for the command of the plugin. The first message in a new folder gives you the exact line for <code>aos init</code>.</p>
+        <ul class="cards small">
+          <li class="card"><p><strong>1. <code>aos init</code></strong> You run it in your own terminal. It sets the folder up and, after you type CONFIRM, also writes the permission profile of the project.</p></li>
+          <li class="card"><p><strong>2. <code>aos launchers install</code></strong> It adds the nine buttons to the project folder. It only writes those files, so you can ask your session to run it. After the setup, the buttons use the language you chose there.</p></li>
+          <li class="card"><p><strong>3. PERMISOS, when you need it.</strong> It is one of those buttons, so it exists only after step 2. Use it to review the permissions or apply them again. The setup has already written the first profile.</p></li>
+        </ul>
+        <figure class="panel orders" aria-labelledby="buttons-title">
+          <figcaption><span class="kicker" id="buttons-title">The nine buttons and what each one runs</span></figcaption>
+          <div class="table-scroll">
+            <table class="orders-table">
+              <thead><tr><th scope="col">Button</th><th scope="col">Command it runs</th><th scope="col">What it is for</th></tr></thead>
+              <tbody>
+                <tr><td><strong>INICIAR</strong></td><td><code>aos init</code></td><td>Sets the project up and asks the setup questions.</td></tr>
+                <tr><td><strong>FIRMAR</strong></td><td><code>aos sign</code></td><td>Places draft orders and signs finished work.</td></tr>
+                <tr><td><strong>DETENER</strong></td><td><code>aos halt</code></td><td>Stops every agent in the project.</td></tr>
+                <tr><td><strong>REANUDAR</strong></td><td><code>aos resume</code></td><td>Lets the agents work again.</td></tr>
+                <tr><td><strong>IMPORTAR</strong></td><td><code>aos ceo import</code></td><td>Records your answers from the filled-in sheet you drop on it.</td></tr>
+                <tr><td><strong>REPARAR</strong></td><td><code>aos repair-log</code></td><td>Repairs the record when only unsaved session lines are damaged.</td></tr>
+                <tr><td><strong>ACTUALIZAR</strong></td><td><code>aos update</code></td><td>Updates the installed plugin on this computer.</td></tr>
+                <tr><td><strong>ESTADO</strong></td><td><code>aos status --owner</code></td><td>Shows which order runs, which part it is on and whether it waits for you. It only reads.</td></tr>
+                <tr><td><strong>PERMISOS</strong></td><td><code>aos permissions apply</code></td><td>Shows what would change in the permission files and writes them only after you type APLICAR.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </figure>
       </div>
     </div>
   </section>

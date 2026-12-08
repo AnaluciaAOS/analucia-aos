@@ -103,12 +103,13 @@ test('aos sign: documents first (in the owner language); approve, open then comm
   const lines = [];
   const r = await sign(root, {
     isTTY: true, push: false, out: (s) => lines.push(s), open: (p) => { opened.push(p); return true; },
-    ask: scripted(['approve', 'open', 'maybe', 'comment', 'Falta el paso de pruebas'], asked),
+    ask: scripted(['uno', 'approve', 'open', 'maybe', 'comment', 'Falta el paso de pruebas'], asked),
   });
   const text = lines.join('\n');
   assert.match(text, /2 documento\(s\) esperan tu revisión\./);
   assert.match(text, /Documento: Diseño de la tienda \(orden ORD-0001\)\n {2}archivo: docs\/design\.md\n {2}en breve: Una página con el catálogo y un carrito\./);
-  assert.match(asked[0], /Escribe APROBAR para aprobar Diseño de la tienda \(ORD-0001\), COMENTAR y tu nota para devolver ORD-0001 a trabajo, RECHAZAR para rechazarlo, o ABRIR para verlo/);
+  assert.match(asked[0], /Escribe TODOS para aprobar los 2 documentos de ORD-0001, o UNO/);
+  assert.match(asked[1], /Escribe APROBAR para aprobar Diseño de la tienda \(ORD-0001\), COMENTAR y tu nota para devolver ORD-0001 a trabajo, RECHAZAR para rechazarlo, o ABRIR para verlo/);
   assert.equal(opened.length, 1);
   // ORD-0024 part D: open shows a readable HTML page from the temp folder, never written into the repository.
   assert.ok(opened[0].endsWith('plan.html') && opened[0].startsWith(tmpdir()) && !opened[0].startsWith(root), opened[0]);

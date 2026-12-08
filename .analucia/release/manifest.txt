@@ -37,6 +37,7 @@ site/**
 .analucia/director.lock  # director file: hashes of the private director files above
 .analucia/artifacts/**  # review artifacts of closed orders (owner-signed documents); the governance record of this repository
 .analucia/asks/**  # director files: the owner's decisions, the governance record of this repository, not part of the product
+.analucia/backlog.md  # the director's list of ideas that are not decisions yet: the governance record of this repository, not part of the product
 core/NOMENCLATURE.md  # spec, not editable by the executor; line 4 holds a category 3 place name in prose (names list line 307)
 core/SPEC-0002-VERIFY-AND-GUARDS.md  # spec, not editable by the executor; line 4 holds a category 3 place name in prose (names list line 307)
 core/SPEC-0003-RULES-ERRORS-RISK-COST.md  # spec, not editable by the executor; line 4 holds a category 3 place name in prose (names list line 307)

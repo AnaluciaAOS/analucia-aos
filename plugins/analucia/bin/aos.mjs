@@ -39,7 +39,7 @@ import {
   trailerCheck, parsePushRefs, openRuns, waitingStopNote,
 } from '../lib/guards.mjs';
 import { ALERT_NEXT, alertLine, costRecord, costSummary, currentMonth, readProject, statusLines } from '../lib/cost.mjs';
-import { admit, close, pauseOrder, requirePreflight, resumeOrder, runFinish, runStart, runTake, verify } from '../lib/lifecycle.mjs';
+import { admit, close, pauseOrder, releaseRun, requirePreflight, resumeOrder, runFinish, runStart, runTake, verify } from '../lib/lifecycle.mjs';
 import { handoffRel, writeHandoff } from '../lib/handoff.mjs';
 import { permissionsApply, permissionsWrite } from '../lib/permissions.mjs';
 import { LOCALES, catalog, onboardingCompleted, onboardingStarted, runInit } from '../lib/onboarding.mjs';
@@ -57,7 +57,7 @@ import { installLauncher, sign } from '../lib/sign.mjs';
 import { DRAFTS_REL, isTopicDraft, listDrafts, nextOrderId } from '../lib/drafts.mjs';
 import { buildQueue } from '../lib/queue.mjs';
 import { tryDraft, tryLines } from '../lib/drafts-try.mjs';
-import { LAUNCHER_NAMES, installLaunchers } from '../lib/launchers.mjs';
+import { LAUNCHER_NAMES, ensureCmdAttribute, installLaunchers } from '../lib/launchers.mjs';
 import { nextLine } from '../lib/next.mjs';
 import { idsMap } from '../lib/ids.mjs';
 import { okLine } from '../lib/ok-line.mjs';
@@ -67,6 +67,7 @@ import { ownerStatusText } from '../lib/owner-status.mjs';
 import { clickWaitingLine } from '../lib/owner-steps.mjs';
 import { cardAgainLine, cardExistsLine, proposedRun } from '../lib/run-session.mjs';
 import { dispatch, draftProposal, planNext, proposalFor } from '../lib/dispatch.mjs';
+import { placementPushLine } from '../lib/placement-push.mjs';
 import { costLines, costSessions } from '../lib/session-cost.mjs';
 import { TOUCH_TARGET, activeMinutesOf, costByModelOf, touchKindVars, touchesOf } from '../lib/measures.mjs';
 import { TERMINAL, chainOf, consumptionOf, metricOf, span, stagesOf, statusOf, waiversOf } from '../lib/status.mjs';
@@ -76,6 +77,9 @@ import { sessionName, sessionNameOutput } from '../lib/session-names.mjs';
 import { wrongProjectNote } from '../lib/wrong-project.mjs';
 import { docsCheck } from '../lib/earlier-records.mjs';
 import { addBacklog, amend, dependsLines, pendingAmendments } from '../lib/orders-from-decisions.mjs';
+import { declaredExecutor } from '../lib/executor-lane.mjs';
+import { withdrawPlacement } from '../lib/half-placed.mjs';
+import { refuseForbidden } from '../lib/denylist.mjs';
 import { runContinue, runWait } from '../lib/run-wait.mjs';
 import { staleLines, staleSessions } from '../lib/sessions.mjs';
 import { writeHandover } from '../lib/handover-build.mjs';
@@ -86,11 +90,11 @@ import { aosCommand, renderCommands } from '../lib/cli.mjs';
 import { withRootLine } from '../lib/session-lines.mjs';
 import { update, updateWarning, versionMismatch } from '../lib/update.mjs';
 import { cardMissingLine, directorStop, dispatchLines } from '../lib/first-run.mjs';
-import { declaredDirector } from '../lib/session-names.mjs';
+import { currentDirector, declaredDirector, olderDirectors, replacementToTell, roleCard, sessionName as nameOfSession } from '../lib/session-names.mjs';
 import { remainingLine, scratchAdd, scratchCheck, scratchRel } from '../lib/scratch.mjs';
 import { missingLine, reportCheck, reportTemplate } from '../lib/report.mjs';
 import { tracked, trackedLine } from '../lib/tracked.mjs';
-import { handleOwnerWord, ownerWord } from '../lib/owner-words.mjs';
+import { handleOwnerWord, ownerWord, recordTyped } from '../lib/owner-words.mjs';
 import { personLocale, supportedLocale } from '../lib/locale.mjs';
 import { liveCheck } from '../lib/live-check.mjs';
 import { smokeCheck } from '../lib/smoke-check.mjs';
@@ -153,6 +157,7 @@ const USAGE = [
   '       aos update',
   '       aos scratch add <order ID> --path <folder> [--pid <n>] | aos scratch check <order ID>',
   '       aos drafts [--try <draft>]',
+  '       aos placement withdraw <order ID> --reason "<why>"   (a placement that was cut: the director, never an executor)',
   '       aos handover [--notes <file>] | aos sessions --stale | aos run wait <ID> --for "<the owner\'s step>" | aos run continue <ID>',
   '       aos backlog add "<idea>" | aos amend <order ID> --text <file> --decision "<owner words>" [--deviation "<what differs>"]',
   '       aos ids',
@@ -323,6 +328,8 @@ const refuse = (cmd, x) => {
 };
 // The locale of owner-facing lines: the one fallback of lib/locale.mjs (ORD-0033 B.3), as in the SessionStart hook.
 const ownerLocale = (root) => personLocale(root);
+// ORD-0064: a switch to the order's branch is always said, in one line.
+const sayBranch = (root, id) => ({ from, to }) => process.stdout.write(`${catalog(ownerLocale(root))('branch.switched', { id, from, to })}\n`);
 // ORD-0041 part 6 (AMD-0015 §9): the one closing line of a command the owner runs, on success.
 const sayOk = (root, command, facts) => process.stdout.write(`${okLine(catalog(ownerLocale(root)), command, facts)}\n`);
 // The agent of an event: --agent <json> when given; else, inside a Claude Code session, the session of the shell that
@@ -342,7 +349,27 @@ function declareExecutor(root, agent) {
     const mine = readLog(root).events.filter((e) => e.type === 'role.declared' && e.agent?.session === agent.session);
     if (mine.length) return;
     appendEvent(root, { type: 'role.declared', actor: 'executor', subject: null, agent, payload: { role: 'executor', source: 'run' } });
+    sayCard(root, 'executor'); // ORD-0068 part 1 item 2
   } catch { /* the run is already recorded; the declaration is a name and a lane */ }
+}
+
+// ORD-0068 part 3 item 1: one line when the locks of this session are not those of the repository's copy.
+function sayGuarded(root, g) {
+  if (g) process.stdout.write(`${catalog(ownerLocale(root))(g.older ? 'run.old_locks' : 'update.two_versions', { running: g.hooks, repo: g.repo }).replace(/\s*\r?\n\s*/g, ' ')}\n`);
+}
+
+// ORD-0068 part 1 item 2: the card of the declared role, in the owner's language.
+function sayCard(root, role) {
+  for (const l of roleCard(catalog(ownerLocale(root)), role, `${aosCommand()} next`)) process.stdout.write(`${l}\n`);
+}
+
+// ORD-0068 part 1 item 1 (OBS-277): one line that names the directors declared before that have not ended.
+function sayOlderDirectors(root, session) {
+  if (!session) return;
+  const t = catalog(ownerLocale(root));
+  const { events } = readLog(root);
+  const list = olderDirectors(events, session).map((o) => t('director.older_item', { name: nameOfSession(root, o.session, events), date: o.started.slice(0, 10), session: o.session }));
+  if (list.length) process.stdout.write(`${t('director.older', { list: list.join('; ') })}\n`);
 }
 
 function cmdRun({ opts, positional }, root) {
@@ -378,11 +405,21 @@ function cmdRun({ opts, positional }, root) {
       return 2;
     }
     try {
+      // ORD-0068 part 3 (OBS-285): the command lets go of the run and prints the card of the take, ready to propose.
+      const agent = parseAgent(opts);
+      const r = releaseRun(root, id, { agent });
       const rel = writeHandoff(root, id, { next: opts.next.trim().replace(/\s*\r?\n\s*/g, ' '), by: 'aos run handoff' });
-      if (!rel) throw new RuleError('E_TRANSITION', `${id} has no open run, so there is nothing to hand off. ${nextLine(root, { explicit: true })}`);
       process.stdout.write(`${id}: handoff written to ${rel} (generated, never committed). A new session reads it and takes the run with: ${aosCommand()} run take ${id}\n`);
+      if (!r.released) {
+        const earlier = proposedRun(readLog(root).events, id, r.run, true);
+        if (earlier) { process.stdout.write(`${cardExistsLine(id, r.run, earlier.ts)}\n`); return 0; }
+      }
+      const p = proposalFor(root, { take: true, step: { key: 'next.take_run', vars: { id, run: r.run, session: r.session ?? '' } } });
+      appendEvent(root, { type: 'operation.logged', actor: 'system', subject: id, payload: { operation: 'run.proposed', order: id, run: p.run, take: true, session: agent?.session ?? null } });
+      process.stdout.write(`name: ${p.name}\nmodel: ${p.model}\neffort: ${p.effort}\n\n${p.brief}\n`);
       return 0;
     } catch (x) {
+      if (x.code === 'E_TRANSITION') x.message = `${x.message}. ${nextLine(root, { explicit: true })}`;
       return refuse('run handoff', x);
     }
   }
@@ -393,6 +430,7 @@ function cmdRun({ opts, positional }, root) {
       process.stdout.write(r.taken
         ? `${id}: run ${r.run} is now owned by this session (${r.session}); it was owned by ${r.from ?? 'no recorded session'}. No new run was started and no attempt was consumed. Read ${handoffRel(id)} if it exists, then go on.\n`
         : `${id}: run ${r.run} is already owned by this session (${r.session}); nothing was changed.\n`);
+      sayGuarded(root, r.guarded);
       return 0;
     } catch (x) {
       if (x.code === 'E_TRANSITION') x.message = `${x.message}. ${nextLine(root, { explicit: true })}`;
@@ -406,8 +444,9 @@ function cmdRun({ opts, positional }, root) {
       for (const w of r.warnings) process.stdout.write(`warning: ${w}\n`);
       for (const h of r.profile) process.stdout.write(`${h.command}: el perfil de permisos ${h.kind === 'ask' ? 'lo pregunta' : 'lo niega'} (${h.rule})\n`);
       process.stdout.write(`${id}: ${r.rework ? 'active (rework)' : 'queued -> active'}, run ${r.run} of ${r.budget.max_attempts} started (budget ${r.budget.max_minutes} min${r.tier ? `, risk ${r.tier}` : ''})\n`);
+      sayGuarded(root, r.guarded);
     } else {
-      const r = runFinish(root, id, { outcome: opts.outcome, evidence: opts.evidence, blockedBy: opts['blocked-by'], reason: opts.reason, agent: parseAgent(opts) });
+      const r = runFinish(root, id, { outcome: opts.outcome, evidence: opts.evidence, blockedBy: opts['blocked-by'], reason: opts.reason, agent: parseAgent(opts), onSwitch: sayBranch(root, id) });
       process.stdout.write(`${id}: run finished (${opts.outcome}${r.over_budget ? ', over budget' : ''}), evidence attached, active -> ${r.to}\n`);
       process.stdout.write(`${papercutCountLine(root, parseAgent(opts)?.session ?? null)}\n`);
       // ORD-0040 part 5: a warning, never a refusal; the outcome is already recorded.
@@ -438,7 +477,7 @@ function cmdVerify({ positional }, root) {
     if (row) process.stdout.write(`  who fixes it: ${row.who}: ${row.action}\n`);
   };
   try {
-    const r = verify(root, id, { onSample, onCheck });
+    const r = verify(root, id, { onSample, onCheck, onSwitch: sayBranch(root, id) });
     process.stdout.write(`${id}: ${r.results.length} checks passed, evidence ${r.evidence}${r.moved ? ', delivered -> verified' : `, state stays "${r.state}"`}\n`);
     return 0;
   } catch (x) {
@@ -559,7 +598,7 @@ function cmdHook({ opts, positional }) {
   // ORD-0041 part 3: the title of the session, from its role and the project. It prints one line of JSON, or nothing
   // when the session already has the name or a person named it. It writes nothing.
   // ORD-0042 part 8: the prompt hook. It names the session as above and, when the prompt belongs to another project,
-  // adds one line of context for the session. It never blocks the prompt and writes nothing.
+  // adds one line of context for the session. It never blocks the prompt; what it records is in the log, never the text.
   if (positional[0] === 'user-prompt') {
     const output = sessionNameOutput(root, input) ?? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' } };
     const note = wrongProjectNote(root, input.prompt);
@@ -567,7 +606,19 @@ function cmdHook({ opts, positional }) {
     // ORD-0043 part 15: the STOP of the owner wins, before anything else the hook says.
     const word = ownerWord(input.prompt);
     if (word) context.push(handleOwnerWord(root, input, word, catalog(ownerLocale(root))));
+    // ORD-0069 part 1 (OBS-227): a message typed in the session of an open run counts as a touch; its text is not kept.
+    try { recordTyped(root, input); } catch { /* a count: the prompt goes on */ }
     if (note) context.push(catalog(ownerLocale(root))(note.key, note.vars));
+    // ORD-0068 part 1 item 1: a director that was replaced is told once, at its next prompt.
+    try {
+      const sid = typeof input.session_id === 'string' ? input.session_id : null;
+      const events = sid && !word ? readLog(root).events : null;
+      const current = events ? replacementToTell(events, sid) : null;
+      if (current) {
+        context.push(catalog(ownerLocale(root))('director.replaced', { name: nameOfSession(root, current.session, events), session: current.session, date: current.since.slice(0, 10) }));
+        appendEvent(root, { type: 'operation.logged', actor: 'system', subject: null, payload: { operation: 'director.replaced', session: sid, by: current.session } });
+      }
+    } catch { /* a help: the prompt goes on */ }
     // ORD-0057 part 1 item 3 (OBS-255): a director session hears first which queued order has no card.
     try {
       const sid = typeof input.session_id === 'string' ? input.session_id : null;
@@ -625,7 +676,7 @@ function cmdHook({ opts, positional }) {
       const events = sid ? readLog(root).events : null;
       if (events && declaredDirector(root, sid, events)) cardLine = cardMissingLine(catalog(ownerLocale(root)), root, events);
     } catch { /* a line of help */ }
-    process.stdout.write([...(cardLine ? [cardLine] : []), ...(clickLine ? [clickLine] : []), ...(versionLine ? [versionLine] : []), status, rootLine, nextLine(root, { explicit: true, session: typeof input.session_id === 'string' ? input.session_id : undefined }), ...(warning ? [warning] : []), named, stopHint, ...rest].join('\n'));
+    process.stdout.write([...(cardLine ? [cardLine] : []), ...(clickLine ? [clickLine] : []), ...(versionLine ? [versionLine] : []), status, rootLine, nextLine(root, { explicit: true, session: typeof input.session_id === 'string' ? input.session_id : undefined }), ...(warning ? [warning] : []), named, stopHint, catalog(ownerLocale(root))('role.launchers'), ...rest].join('\n'));
     return 0;
   }
   if (positional[0] === 'session-end') {
@@ -741,11 +792,15 @@ function cmdRole({ opts, positional }, root) {
     return 2;
   }
   try {
+    // ORD-0068 part 1: an advisor is not a role of the log (SPEC-0003 §3): it gets its card and nothing is recorded.
+    if (role === 'advisor') { sayCard(root, role); return 0; }
     const scope = opts.scope === undefined ? undefined : opts.scope.split(/[,\s]+/).filter(Boolean);
     if (role === 'director' && !scope?.length) throw Object.assign(new Error('the director declares its write scope: --scope "<paths>"'), { code: 'E_MISSING_FIELD' });
     const payload = { role, ...(scope ? { scope } : {}) };
     const { line } = appendEvent(root, { type: 'role.declared', actor: role, subject: null, payload, agent: parseAgent(opts) });
     process.stdout.write(`role.declared ${role}${scope ? ` scope [${scope.join(', ')}]` : ''} (${LOG_REL}:${line})\n`);
+    sayCard(root, role);
+    if (role === 'director') sayOlderDirectors(root, parseAgent(opts)?.session ?? null);
     // ORD-0050 part 7 item 2: a new director session starts from the handover the last one wrote, and records that it read it.
     if (role === 'director') {
       const written = unreadHandover(readLog(root).events);
@@ -1099,13 +1154,20 @@ async function cmdSign({ opts }, root) {
     const r = await sign(root, { isTTY: process.stdin.isTTY === true, ask, out });
     // ORD-0051 part 5 item 1 (OBS-257): the window never ends in OK while GitHub is behind (the ERROR line was printed by sign()).
     if (r.behind?.length || r.unreadable) return 1;
+    if (r.interrupted) return 1; // ORD-0067: a placement the owner cut never ends in OK
     // ORD-0056 part 3 item 1 (OBS-229): the signed work is not on the default branch (empty Enter, or a step that could not be made): never a plain OK.
     if (r.merged && !r.merged.done) return 1;
     if (r.signed?.length || r.placed?.length || r.reviewed?.length) sayOk(root, 'sign', { signed: r.signed?.length ? r.signed.join(', ') : '0', placed: r.placed?.length ?? 0, reviewed: r.reviewed?.length ?? 0 });
     else sayOk(root, 'sign_none');
     // ORD-0046 part 5 (AMD-0027): after FIRMAR places or signs, it says what the dispatcher decided, in one line.
     if (r.placed?.length || r.signed?.length) {
-      try { process.stdout.write(`${dispatchLines(dispatch(root), catalog(ownerLocale(root)), root).at(-1)}\n`); } catch { /* the line is a help, never a condition of the signature */ }
+      try {
+        const t = catalog(ownerLocale(root));
+        const d = dispatch(root);
+        // ORD-0071 part 1: a placement made here that did not reach GitHub is said too.
+        for (const x of d.did) if (x.push && !x.push.pushed) process.stdout.write(`${placementPushLine(t, x.push)}\n`);
+        process.stdout.write(`${dispatchLines(d, t, root).at(-1)}\n`);
+      } catch { /* the line is a help, never a condition of the signature */ }
     }
     return 0;
   } catch (x) {
@@ -1122,6 +1184,8 @@ function cmdReview({ opts, positional }, root) {
   try {
     const r = requestReview(root, positional[1], { order: opts.order, agent: parseAgent(opts) });
     process.stdout.write(`review.requested ${r.path} (${r.order}, sha256 ${r.sha256.slice(0, 12)}…): the owner decides in aos sign\n`);
+    // ORD-0069 part 3: a warning, never a refusal.
+    if (r.missing.length) process.stdout.write(`warning: ${r.path} has no section ${r.missing.map((h) => `"${h}"`).join(', ')} (template owner-review-doc.md; an empty one says Ninguno): FIRMAR shows the document without it\n`);
     return 0;
   } catch (x) {
     return refuse('review request', x);
@@ -1281,6 +1345,7 @@ function cmdLaunchers({ positional }, root) {
   }
   const t = catalog(ownerLocale(existsSync(`${root}/.analucia/project.json`) ? root : null));
   for (const { file, status } of installLaunchers(root)) process.stdout.write(`${t('launchers.line', { file, status: t(`status.${status}`) })}\n`);
+  if (ensureCmdAttribute(root)) process.stdout.write(`${t('launchers.line', { file: '.gitattributes', status: t('status.updated') })}\n`);
   process.stdout.write(`${t('launchers.done')}\n`);
   sayOk(existsSync(`${root}/.analucia/project.json`) ? root : null, 'launchers', { n: LAUNCHER_NAMES.length, dir: resolve(root).split(sep).join('/') });
   return 0;
@@ -1314,6 +1379,25 @@ function cmdDrafts({ opts }, root) {
   }
   process.stdout.write(`${t('drafts.footer', { id: nextOrderId(root) })}\n`);
   return drafts.every((d) => d.ok) ? 0 : 1;
+}
+
+// aos placement withdraw <ID> --reason "…" (ORD-0067 part 1): the director withdraws a half-placed order without waiting
+// for FIRMAR, with the same function. It refuses an executor session and commits nothing.
+function cmdPlacement({ opts, positional }, root) {
+  const [sub, id] = positional;
+  if (sub !== 'withdraw' || !id || typeof opts.reason !== 'string' || !opts.reason.trim()) {
+    process.stderr.write('usage: aos placement withdraw <order ID> --reason "<why>"\n');
+    return 2;
+  }
+  try {
+    const agent = parseAgent(opts);
+    if (declaredExecutor(root, agent?.session)) throw new RuleError('E_EXECUTOR_LANE', `this session declared the role executor: a half-placed order is withdrawn by the director or, after his word, by the owner at FIRMAR. Nothing was changed`);
+    const r = withdrawPlacement(root, id, { reason: opts.reason, agent });
+    process.stdout.write(`${id}: withdrawn (half placed). Moved: ${r.moved.length ? r.moved.map((m) => `${m.from} -> ${m.to}`).join(', ') : 'no file was left'}. Lines removed from .analucia/director.lock: ${r.unlocked.length}. Nothing was deleted or committed; commit the lock and the log.\n`);
+    return 0;
+  } catch (x) {
+    return refuse('placement withdraw', x);
+  }
 }
 
 // aos backlog add "<idea>" (ORD-0050 part 2, OBS-223): an idea that is not a decision yet; never an order.
@@ -1469,6 +1553,7 @@ function cmdDecision({ opts, positional }, root) {
       return 2;
     }
     try {
+      refuseForbidden(root, readProject(root) ?? {}, [String(opts.text), opts.source], 'decision record'); // ORD-0067: before the log
       const { line } = appendEvent(root, { type: 'operation.logged', actor: 'director', subject: null, payload: { operation: 'draft.decision', draft: topic, text: String(opts.text).trim(), source: opts.source ?? null }, agent: parseAgent({}) });
       process.stdout.write(`decision recorded for the draft ${topic}; it is linked to its ID when it is placed (${LOG_REL}:${line})\n`);
       return 0;
@@ -1481,6 +1566,7 @@ function cmdDecision({ opts, positional }, root) {
     return 2;
   }
   try {
+    refuseForbidden(root, readProject(root) ?? {}, [String(opts.text), opts.source], 'decision record'); // ORD-0067: before the log
     const payload = { text: String(opts.text).trim(), source: opts.source ?? null, orders: ids };
     const { line } = appendEvent(root, { type: 'decision.recorded', actor: 'director', subject: ids.length === 1 ? ids[0] : null, payload, agent: parseAgent({}) });
     process.stdout.write(`decision.recorded for ${ids.join(', ')} (${LOG_REL}:${line})\n`);
@@ -1867,6 +1953,7 @@ const commands = {
   scratch: cmdScratch,
   drafts: cmdDrafts,
   backlog: cmdBacklog,
+  placement: cmdPlacement,
   amend: cmdAmend,
   handover: cmdHandover,
   sessions: cmdSessions,

@@ -316,6 +316,25 @@ test('AMD-0033: the launcher cards of every page are the launchers the plugin in
   }
 });
 
+test('ORD-0069 part 2 (OBS-248): the caption and the title of the loop diagram call the two touches the target, and the description says ESTADO shows the real count', () => {
+  const TARGET = { 'index.html': /target/i, 'es/index.html': /\bmeta\b/i, 'pt/index.html': /\bmeta\b/i, 'hi/index.html': /लक्ष्य/ };
+  for (const [p] of LANGS) {
+    const html = read(p);
+    const word = TARGET[p];
+    assert.ok(word, `${p}: a word for target is listed for this page`);
+    assert.match(/<span class="kicker" id="flow-title">([^<]+)<\/span>/.exec(html)[1], word, `${p}: the caption`);
+    assert.match(/<title id="loop-svg-t">([^<]+)<\/title>/.exec(html)[1], word, `${p}: the diagram title`);
+    assert.match(/<desc id="loop-svg-d">([^<]+)<\/desc>/.exec(html)[1], /ESTADO/, `${p}: the description`);
+  }
+});
+
+test('ORD-0070 part 1 (OBS-290): no full stop of the loop diagram description is followed directly by a letter', () => {
+  for (const [p] of LANGS) {
+    const desc = /<desc id="loop-svg-d">([^<]+)<\/desc>/.exec(read(p))[1];
+    assert.doesNotMatch(desc, /[.।]\p{L}/u, `${p}: the description`);
+  }
+});
+
 test('H: the sample orders panel says Example, shows the four states and an intact chain, and no figure', () => {
   const html = index();
   const panel = /<figure class="panel orders"[\s\S]*?<\/figure>/.exec(html)[0];

@@ -223,8 +223,8 @@ test('on Windows the launchers are the .cmd files only, one per name; elsewhere 
   const posix = mkdtempSync(join(tmpdir(), 'aos-clarity-p-'));
   installLaunchers(posix, { platform: 'linux', locale: 'es' });
   assert.deepEqual(readdirSync(posix).sort(), LAUNCHER_NAMES.map((n) => `${n}.sh`).sort());
-  // The command itself writes this system's own files.
+  // The command itself writes this system's own files, and the line-ending rule of .cmd files (ORD-0067).
   const here = mkdtempSync(join(tmpdir(), 'aos-clarity-h-'));
   assert.equal(aos(here, ['launchers', 'install']).status, 0);
-  assert.deepEqual(readdirSync(here).sort(), LAUNCHER_NAMES.map((n) => `${n}.${process.platform === 'win32' ? 'cmd' : 'sh'}`).sort());
+  assert.deepEqual(readdirSync(here).sort(), ['.gitattributes', ...LAUNCHER_NAMES.map((n) => `${n}.${process.platform === 'win32' ? 'cmd' : 'sh'}`)].sort());
 });

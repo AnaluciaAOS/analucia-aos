@@ -99,6 +99,18 @@ export function installLaunchers(root, { only = LAUNCHER_NAMES, locale = personL
   return written;
 }
 
+// ORD-0067 part 5 (OBS-272): a .cmd file keeps CRLF on every checkout. `aos launchers install` adds the rule once and
+// keeps every other line of .gitattributes. Returns true when it added it.
+export const CMD_ATTRIBUTE = '*.cmd text eol=crlf';
+export function ensureCmdAttribute(root) {
+  const p = join(root, '.gitattributes');
+  const text = existsSync(p) ? readFileSync(p, 'utf8') : '';
+  if (text.split(/\r?\n/).some((l) => l.trim().split(/\s+/).join(' ') === CMD_ATTRIBUTE)) return false;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  writeFileSync(p, `${text}${text && !text.endsWith('\n') ? eol : ''}${CMD_ATTRIBUTE}${eol}`);
+  return true;
+}
+
 // The launcher of `name` in `root` for this platform, or null when it was not installed.
 export function launcherAt(root, name, platform = process.platform) {
   const file = launcherFile(name, platform);

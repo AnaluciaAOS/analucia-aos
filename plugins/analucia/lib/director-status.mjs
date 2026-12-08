@@ -1,7 +1,10 @@
 // ORD-0047 part 6 (OBS-208): the director answers from the state, not from memory. `aos status --director` prints the
 // state from the log plus where local `main` and `origin/main` are, in a few lines. Local git only: it never fetches.
 import { spawnSync } from 'node:child_process';
+import { personLocale } from './locale.mjs';
 import { readLog } from './log.mjs';
+import { catalog } from './onboarding.mjs';
+import { currentDirector, sessionName } from './session-names.mjs';
 import { TERMINAL, statusOf } from './status.mjs';
 
 const git = (root, args) => {
@@ -39,6 +42,9 @@ export function directorStatusLines(root) {
     lines.push(`log: cannot be read (${x.code ?? 'error'}: ${x.message}). Run "aos verify-log".`);
     return [...lines, ...gitPositionLines(root)];
   }
+  // ORD-0068 part 1 item 1: which session is the current director.
+  const current = currentDirector(events);
+  if (current) lines.push(catalog(personLocale(root))('director.current', { name: sessionName(root, current.session, events), session: current.session, date: current.since.slice(0, 10) }));
   const all = statusOf(root, events);
   const open = all.filter((s) => !TERMINAL.has(s.state));
   lines.push(`orders: ${all.length} in the log, ${open.length} not closed, ${all.length - open.length} closed or dropped; last event ${events.at(-1)?.ts ?? 'none'}.`);

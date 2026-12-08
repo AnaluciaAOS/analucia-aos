@@ -281,12 +281,15 @@ export function preflightStateProblems(orderText, verify, where) {
 // makes. { remove: [path], create: [path] }; a path that appears in both (a move) is made at its last mention.
 const REMOVES = /\b(?:delet\w+|remov\w+|renam\w+|moves?|prun\w+|drops?)\b/i;
 const MAKES = /\b(?:creat\w+|adds?|writes?|replac\w+|moves?|renam\w+)\b/i;
+// ORD-0067 part 6 (OBS-266): only a relative path inside the project is changed on the scratch tree: never a URL, an
+// absolute path, a drive letter or a path that climbs out with "..".
+const insideProject = (s) => !s.includes('://') && !/^(?:[\\/]|[A-Za-z]:)/.test(s) && !s.split(/[\\/]/).includes('..');
 export function plannedChanges(orderText) {
   const remove = new Set();
   const create = new Set();
   for (const p of partSections(orderText)) {
     for (const line of p.text.split('\n')) {
-      const paths = [...line.matchAll(/`([^`\s]+)`/g)].map((m) => m[1]).filter(pathish).map((x) => x.replace(/\/$/, ''));
+      const paths = [...line.matchAll(/`([^`\s]+)`/g)].map((m) => m[1]).filter(pathish).filter(insideProject).map((x) => x.replace(/\/$/, ''));
       if (!paths.length || !CHANGES.test(line)) continue;
       const moving = /\b(?:moves?|renam\w+)\b/i.test(line);
       paths.forEach((x, i) => {

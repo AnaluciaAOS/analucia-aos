@@ -6,7 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
 import { appendEvent, readLog, timestampFor } from './log.mjs';
+import { readProject } from './cost.mjs';
 import { personLocale } from './locale.mjs';
+import { proposeTests } from './not-worse.mjs';
 import { LOCALES, catalog } from './onboarding.mjs';
 import { RuleError } from './state.mjs';
 import { isEnvLike, secretKindsIn, tokenPatterns } from './secret-patterns.mjs';
@@ -342,7 +344,14 @@ export function adopt(root, { now = new Date(), out = () => {}, locale: forced }
   const audit = runAudit(root, { now });
   const locale = personLocale(root, { flag: forced }); // ORD-0033 B.3: one fallback for every person-facing line
   const ts = timestampFor(root, now);
-  const text = reportText(audit, locale, ts);
+  // ORD-0068 part 4 (OBS-269): a project with no "tests" key is offered one, or told it is missing. Nothing is written
+  // in project.json here.
+  let testsLine = '';
+  if (!readProject(root)?.tests) {
+    const proposed = proposeTests(root);
+    testsLine = `\n\n${catalog(LOCALES.includes(locale) ? locale : 'en')(proposed ? 'adopt.tests_proposed' : 'plan.tests_missing', proposed ?? {})}`;
+  }
+  const text = `${reportText(audit, locale, ts)}${testsLine}`;
   mkdirSync(join(root, '.analucia', 'views'), { recursive: true });
   writeFileSync(join(root, '.analucia', 'views', 'adoption.md'), `${text}\n`);
   let logged = false;

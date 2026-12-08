@@ -69,8 +69,9 @@ test('aos run handoff writes the handoff on disk: the run, the minutes, the last
   assert.match(text, /^ {2}- part2\.txt$/m);
   assert.doesNotMatch(text, /half/, 'names only, never content');
   assert.match(text, /^- Next: part 2: finish the second file, then its test$/m);
-  // Generated, never committed: it is not in the log and git ignores it.
-  assert.equal(readFileSync(logPath(root), 'utf8'), before);
+  // Generated, never committed: git ignores it. The log gains only the release and the card (ORD-0068 part 3).
+  assert.ok(readFileSync(logPath(root), 'utf8').startsWith(before));
+  assert.deepEqual(readLog(root).events.slice(before.split('\n').length - 1).map((e) => e.payload.operation), ['run.handoff', 'run.proposed']);
   assert.equal(git(root, 'status', '--porcelain', '--', HANDOFF).stdout, '');
   // The hook of a compaction keeps the "next" a session wrote for the same run.
   assert.equal(stop(root, 'session-A', 'PreCompact').status, 0);

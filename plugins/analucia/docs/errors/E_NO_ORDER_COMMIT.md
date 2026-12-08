@@ -4,7 +4,7 @@ Who acts: `executor`
 
 ## What happened
 
-`aos verify` could not resolve `{order_commit}` in a check: no commit reachable from `HEAD` has the trailer line `Analucia-Order: ORD-NNNN` of the order being verified. The check was not run and counts as failed; the evidence file shows it.
+`aos verify` could not resolve `{order_commit}` in a check: no commit in the history of the order's branch (of `HEAD` when the order has none) has the trailer line `Analucia-Order: ORD-NNNN` of the order being verified. The check was not run and counts as failed; the evidence file shows it.
 
 ## What to do next
 

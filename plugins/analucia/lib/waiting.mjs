@@ -7,7 +7,7 @@ import { openRuns } from './guards.mjs';
 import { blockEnded, lastPreflight } from './lifecycle.mjs';
 import { nextActionBy } from './owner-sheet.mjs';
 import { buildQueue } from './queue.mjs';
-import { reviewState } from './review.mjs';
+import { labelOrder, reviewState } from './review.mjs';
 import { replay } from './state.mjs';
 
 // { owner: [{ act, id }], director: [...], executor: [...] } — act is one of: sign, review, place, answer, decide,
@@ -20,7 +20,7 @@ export function waitingFor(root, events) {
   const director = [];
   const executor = [];
   for (const id of [...ids('delivered'), ...ids('verified')].sort()) owner.push({ act: 'sign', id });
-  for (const id of [...new Set(reviewState(root, events).filter((d) => d.status === 'waiting').map((d) => d.order))].sort()) owner.push({ act: 'review', id });
+  for (const id of [...new Set(reviewState(root, events).filter((d) => d.status === 'waiting').map(labelOrder))].sort()) owner.push({ act: 'review', id });
   let drafts = [];
   try { drafts = listDrafts(root); } catch { /* no drafts folder that can be read: nothing to place */ }
   for (const d of drafts) (d.ok ? owner : director).push({ act: d.ok ? 'place' : 'fix', id: d.id });

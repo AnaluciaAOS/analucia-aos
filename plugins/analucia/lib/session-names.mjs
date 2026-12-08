@@ -22,6 +22,46 @@ export function declaredDirector(root, session, events) {
   return mine.at(-1)?.payload?.role === 'director';
 }
 
+// ORD-0068 part 1 (OBS-277): the current director of a project is the session of the latest `role.declared director`.
+// { session, since, index } or null.
+export function currentDirector(events) {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const e = events[i];
+    if (e.type === 'role.declared' && e.payload?.role === 'director' && e.agent?.session) return { session: e.agent.session, since: e.ts, index: i };
+  }
+  return null;
+}
+
+const eventsOf = (events, session) => events.filter((e) => e.agent?.session === session || e.payload?.session === session);
+
+// The other sessions that declared director, still are directors and have not ended, each with its start.
+export function olderDirectors(events, session) {
+  const declared = [...new Set(events.filter((e) => e.type === 'role.declared' && e.payload?.role === 'director' && e.agent?.session).map((e) => e.agent.session))];
+  return declared.filter((s) => s !== session && declaredDirector(null, s, events)).flatMap((s) => {
+    const mine = eventsOf(events, s);
+    const last = mine.filter((e) => e.type === 'session.start' || e.type === 'session.end').at(-1);
+    if (last?.type === 'session.end') return [];
+    return [{ session: s, started: (mine.find((e) => e.type === 'session.start') ?? mine[0]).ts }];
+  });
+}
+
+// The current director, when `session` declared director and was replaced and has not been told since; else null.
+export function replacementToTell(events, session) {
+  if (!session || !declaredDirector(null, session, events)) return null;
+  const current = currentDirector(events);
+  if (!current || current.session === session) return null;
+  let own = -1;
+  events.forEach((e, i) => { if (e.type === 'role.declared' && e.agent?.session === session) own = i; });
+  const told = events.slice(own + 1).some((e) => e.type === 'operation.logged' && e.payload?.operation === 'director.replaced' && e.payload.session === session);
+  return told ? null : current;
+}
+
+// ORD-0068 part 1 item 2 (OBS-282, OBS-281): the card of a role, from the catalog `t`; `cmd` is the next-step command.
+export const CARD_ROLES = ['director', 'executor', 'advisor'];
+export const roleCard = (t, role, cmd) => (CARD_ROLES.includes(role)
+  ? [t(`role.card.${role}.does`), t(`role.card.${role}.never`), t('role.card.next', { cmd }), t('role.launchers')]
+  : []);
+
 // The name of a session of this project.
 const projectName = (root) => projectCode(root) ?? basename(resolve(root));
 export const executorName = (root) => `${EXECUTOR_PREFIX} ${projectName(root)}`;
