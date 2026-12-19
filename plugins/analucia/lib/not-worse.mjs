@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { readProject } from './cost.mjs';
 import { slowestTests } from './check-limit.mjs';
+import { codeIdentity } from './suite-identity.mjs';
 
 const evidenceDir = (root, id) => join(root, '.analucia', 'evidence', id);
 export const baselineRel = (id) => `.analucia/evidence/${id}/tests-baseline.json`;
@@ -99,12 +100,38 @@ export function writeSuiteLog(root, id, output) {
   writeFileSync(join(root, suiteLogRel(id)), String(output ?? ''));
   return suiteLogRel(id);
 }
-export function recordSuiteCall(root, id, run, { now = new Date() } = {}) {
+export function recordSuiteCall(root, id, run, { now = new Date(), identity = null, code = null } = {}) {
   const statuses = Object.values(run.tests);
-  const call = { order: id, recorded: now.toISOString(), ran: run.ran, passed: statuses.filter((s) => s === 'pass').length, failed: statuses.filter((s) => s === 'fail').length, ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}) };
+  // ORD-0077: the identity of the call and the status of each test, so that the same identity can reuse it.
+  const call = { order: id, recorded: now.toISOString(), ran: run.ran, passed: statuses.filter((s) => s === 'pass').length, failed: statuses.filter((s) => s === 'fail').length, ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}), ...(identity ? { identity, code, tests: run.tests } : {}) };
   mkdirSync(evidenceDir(root, id), { recursive: true });
   writeFileSync(join(root, suiteCallRel(id)), `${JSON.stringify(call, null, 2)}\n`);
   return call;
+}
+
+// ORD-0077: a record a later call may reuse: it carries its tests, ran something and nothing failed. A failing record is never reused.
+const reusable = (r) => r && r.tests && typeof r.tests === 'object' && Object.keys(r.tests).length > 0 && !Object.values(r.tests).includes('fail');
+const asRun = (r) => ({ tests: r.tests, exit: 0, ran: Object.keys(r.tests).length, ms: r.ms, slowest: [], output: '', reused: r.recorded });
+// The last record of the order `id` when its identity is `identity` and it passed; null otherwise.
+export function reusableSuiteCall(root, id, identity) {
+  if (!identity) return null;
+  const r = lastSuiteCall(root, id);
+  return r && r.identity === identity && reusable(r) ? asRun(r) : null;
+}
+// The newest recorded call (suite call or baseline) of any order whose code identity is `code`, and that passed.
+export function reusableForCode(root, code) {
+  if (!code) return null;
+  let dirs = [];
+  try { dirs = readdirSync(join(root, '.analucia', 'evidence')); } catch { return null; }
+  let best = null;
+  for (const dir of dirs) {
+    for (const rel of [suiteCallRel(dir), baselineRel(dir)]) {
+      let r;
+      try { r = JSON.parse(readFileSync(join(root, rel), 'utf8')); } catch { continue; }
+      if (r?.code === code && reusable(r) && (!best || String(r.recorded) > String(best.recorded))) best = r;
+    }
+  }
+  return best ? asRun(best) : null;
 }
 export function lastSuiteCall(root, id) {
   try { return JSON.parse(readFileSync(join(root, suiteCallRel(id)), 'utf8')); } catch { return null; }
@@ -132,7 +159,7 @@ export function oneSuite(root) {
   let held = null;
   return () => {
     if (!held) {
-      try { held = { run: runProjectTests(root) }; } catch (error) { held = { error }; }
+      try { held = { run: reusableForCode(root, codeIdentity(root)) ?? runProjectTests(root) }; } catch (error) { held = { error }; }
     }
     if (held.error) throw held.error;
     return held.run;
@@ -141,9 +168,10 @@ export function oneSuite(root) {
 
 // Records the baseline. Returns { path, ran, failing }. `run`: gives the suite result (default: the suite runs now).
 export function testsBaseline(root, id, { now = new Date(), run: suite = () => runProjectTests(root) } = {}) {
+  const code = codeIdentity(root);
   const run = suite();
   mkdirSync(evidenceDir(root, id), { recursive: true });
-  writeFileSync(join(root, baselineRel(id)), `${JSON.stringify({ order: id, recorded: now.toISOString(), ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}), tests: run.tests }, null, 2)}\n`);
+  writeFileSync(join(root, baselineRel(id)), `${JSON.stringify({ order: id, recorded: now.toISOString(), ...(code ? { code } : {}), ...(Number.isFinite(run.ms) ? { ms: run.ms } : {}), tests: run.tests }, null, 2)}\n`);
   return { path: baselineRel(id), ran: run.ran, failing: Object.entries(run.tests).filter(([, s]) => s === 'fail').map(([n]) => n) };
 }
 

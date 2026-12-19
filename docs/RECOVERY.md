@@ -49,7 +49,7 @@ If the first line is `origin/main`, stay on `main`.
 git config credential.https://github.com.username "$(node -p "require('./.analucia/project.json').github_owner")"
 git remote set-url origin "https://$(node -p "require('./.analucia/project.json').github_owner")@github.com/AnaluciaAOS/analucia-aos.git"
 node plugins/analucia/bin/aos.mjs install-git-hooks
-claude plugin marketplace add AnaluciaAOS/analucia-aos
+claude plugin marketplace add https://github.com/AnaluciaAOS/analucia-aos.git
 claude plugin install analucia@analucia-aos --scope project
 ```
 

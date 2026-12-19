@@ -20,7 +20,7 @@ import { parseFrontMatter, validateOrderText, validateVerifyText } from './valid
 import { baselineRel, testsBaseline } from './not-worse.mjs';
 import { readProject } from './cost.mjs';
 import { scanFiles } from './denylist.mjs';
-import { ORDER_COMMIT, readBranches, resolveOrderCommit, resolveRun, usesOrderCommit } from './verify-refs.mjs';
+import { ORDER_COMMIT, ORDER_PLACED, readBranches, resolveOrderCommit, resolveOrderPlaced, resolvePlaced, resolveRun, usesOrderCommit, usesOrderPlaced } from './verify-refs.mjs';
 import { renderedNext } from './errors.mjs';
 import { finishLocks } from './executor-lane.mjs';
 import { CLOSED_RUN_LINE, closedRunSession, finishBackgroundProblem } from './background.mjs';
@@ -540,6 +540,9 @@ export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck =
   // ORD-0034 §4: {order_commit} is the newest commit with the trailer "Analucia-Order: <id>", resolved once.
   const orderCommit = checks.some((c) => usesOrderCommit(c.run)) ? resolveOrderCommit(root, id) : null;
   if (orderCommit) report.push(`${ORDER_COMMIT} = ${orderCommit}`, '');
+  // ORD-0075: {order_placed} is the commit that first added the order file, resolved once like {order_commit}.
+  const orderPlaced = checks.some((c) => usesOrderPlaced(c.run)) ? resolveOrderPlaced(root, id) : null;
+  if (orderPlaced) report.push(`${ORDER_PLACED} = ${orderPlaced}`, '');
   const klass = (c) => (c.class === 'form' ? { class: 'form' } : {});
   // One run of one check: its result and its lines of the report.
   const runCheck = (c, i, label) => {
@@ -547,7 +550,12 @@ export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck =
       report.push(`## ${label}check ${i + 1}: ${c.name}`, '', `$ ${c.run}`, `not run: E_NO_ORDER_COMMIT no commit has the trailer line "Analucia-Order: ${id}", so ${ORDER_COMMIT} cannot be resolved: FAIL`, `  next (executor): ${renderedNext('E_NO_ORDER_COMMIT')} — see docs/errors/E_NO_ORDER_COMMIT.md`, '');
       return { name: c.name, exit: null, expect_exit: c.expect_exit, passed: false, code: 'E_NO_ORDER_COMMIT', ...klass(c) };
     }
-    const run = orderCommit ? resolveRun(c.run, orderCommit) : c.run;
+    if (usesOrderPlaced(c.run) && !orderPlaced) {
+      report.push(`## ${label}check ${i + 1}: ${c.name}`, '', `$ ${c.run}`, `not run: E_NO_ORDER_PLACED no commit adds .analucia/orders/${id}.md, so ${ORDER_PLACED} cannot be resolved: FAIL`, `  next (executor): ${renderedNext('E_NO_ORDER_PLACED')} — see docs/errors/E_NO_ORDER_PLACED.md`, '');
+      return { name: c.name, exit: null, expect_exit: c.expect_exit, passed: false, code: 'E_NO_ORDER_PLACED', ...klass(c) };
+    }
+    let run = orderCommit ? resolveRun(c.run, orderCommit) : c.run;
+    if (orderPlaced) run = resolvePlaced(run, orderPlaced);
     const lim = runLimited(bash, root, run, { limitMs });
     const r = lim.r;
     const exit = r.status ?? -1;
@@ -561,7 +569,7 @@ export function verify(root, id, { now: fixedNow, onSample = () => {}, onCheck =
   checks.forEach((c, i) => {
     let result = first[i];
     // A check that could not even be resolved is not run again: nothing in it can change.
-    if (tier === 'high' && !result.passed && result.code !== 'E_NO_ORDER_COMMIT') {
+    if (tier === 'high' && !result.passed && result.code !== 'E_NO_ORDER_COMMIT' && result.code !== 'E_NO_ORDER_PLACED') {
       const second = runCheck(c, i, 'second run, ');
       repeated.push(c.name);
       result = { ...second, first_exit: result.exit, repeated: true, ...(second.passed ? { passed_on_second_run: true } : {}) };
@@ -620,8 +628,8 @@ function changedTestsOfChecks(root, id, checks) {
   if (!run) return null;
   const from = /--from\s+(\S+)/.exec(run)[1].replace(/^["']|["']$/g, '');
   try {
-    const r = changedTests(root, id, { from });
-    return r.error ? null : { from: from.slice(0, 12), items: r.items, length: r.items.length };
+    const r = changedTests(root, id, { from }); // ORD-0075: resolves {order_placed} itself
+    return r.error ? null : { from: String(r.from).slice(0, 12), items: r.items, length: r.items.length };
   } catch { return null; }
 }
 

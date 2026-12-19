@@ -52,6 +52,7 @@ import { DEFAULT_SHEET, askOpen, ceoExport, ceoImport, describePlan } from '../l
 import { LOG_REL, appendEvent, logPath, readLog, timestampFor, verifyChain } from '../lib/log.mjs';
 import { evalsReport, runEvals } from '../lib/evals.mjs';
 import { adopt, needsAudit } from '../lib/adopt.mjs';
+import { arranqueWindow, copyToClipboard, revealFile, writeArranque } from '../lib/arranque.mjs';
 import { firstHour, firstHourText, writeFirstHourView } from '../lib/metrics.mjs';
 import { installLauncher, sign } from '../lib/sign.mjs';
 import { DRAFTS_REL, isTopicDraft, listDrafts, nextOrderId } from '../lib/drafts.mjs';
@@ -179,7 +180,7 @@ const USAGE = [
 ].join('\n');
 
 // Flags that take no value.
-const BOOLEAN_FLAGS = new Set(['dry-run', 'check', 'no-audit', 'install-launcher', 'restore-hint', 'chain', 'json', 'metric', 'detail', 'local', 'permissions-only', 'owner', 'brief', 'again', 'placeholder-ok', 'director', 'no-run', 'stale', 'empty-ok', 'ignore-case', 'list']);
+const BOOLEAN_FLAGS = new Set(['dry-run', 'check', 'no-audit', 'install-launcher', 'restore-hint', 'chain', 'json', 'metric', 'detail', 'local', 'permissions-only', 'owner', 'brief', 'again', 'placeholder-ok', 'director', 'no-run', 'stale', 'empty-ok', 'ignore-case', 'list', 'fresh']);
 // Flags that may be given several times (aos decision record --order A --order B): kept as a list in opts.<key>s.
 const REPEATED_FLAGS = new Set(['order']);
 
@@ -1049,7 +1050,14 @@ async function cmdInit({ opts }, root) {
       out('');
       adopt(root, { out });
     }
-    return initCheck(root, { out: (s) => out(`\n${s}`), onDone: (results) => onboardingCompleted(root, results) });
+    const code = initCheck(root, { out: (s) => out(`\n${s}`), onDone: (results) => onboardingCompleted(root, results) });
+    // ORD-0078: the start text of the DT, copied for the owner, and what he does with it (no command).
+    const tt = catalog(personLocale(root, { flag: opts.locale }));
+    const arranque = writeArranque(root);
+    const copied = copyToClipboard(arranque.text);
+    revealFile(arranque.path);
+    out(`\n${arranqueWindow(tt, copied)}`);
+    return code;
   } catch (x) {
     return refuse('init', x);
   }

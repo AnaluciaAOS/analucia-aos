@@ -7,13 +7,14 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { watchSuite } from './background.mjs';
 import { liveCheck } from './live-check.mjs';
-import { runProjectTests, compareTests, baselineRel, recordSuiteCall, writeSuiteLog } from './not-worse.mjs';
+import { runProjectTests, compareTests, baselineRel, recordSuiteCall, writeSuiteLog, suiteLogRel, reusableSuiteCall } from './not-worse.mjs';
+import { codeIdentity, suiteIdentity } from './suite-identity.mjs';
 import { durationLines } from './check-limit.mjs';
 import { smokeCheck } from './smoke-check.mjs';
 import { textCheck } from './text-check.mjs';
 import { trailerCheck } from './guards.mjs';
 import { pluginInstall } from './cli.mjs';
-import { resolveOrderCommit } from './verify-refs.mjs';
+import { resolveOrderCommit, resolveRefArg } from './verify-refs.mjs';
 
 export const WHO = ['executor', 'director', 'owner'];
 export const EMPTY_OK = '--empty-ok';
@@ -110,11 +111,16 @@ const emptyOk = (opts) => opts[EMPTY_OK.slice(2)] === true;
 
 function checkPaths({ root, args: [id], opts }) {
   if (!id || typeof opts.from !== 'string' || typeof opts.allow !== 'string') return usage('paths <order ID> --from <commit> --allow <glob,glob,…> [--to <commit>]');
-  const to = typeof opts.to === 'string' ? opts.to : resolveOrderCommit(root, id) ?? 'HEAD';
-  const d = git(root, ['diff', '--name-only', `${opts.from}..${to}`]);
-  if (d.status !== 0) return fail('executor', `the range ${opts.from}..${to} does not exist: pass a commit that does`, `paths: git could not read the range ${opts.from}..${to}`);
+  let from;
+  let to;
+  try { // ORD-0075: --from {order_placed} (and {order_commit}) are resolved here, as in a verify file
+    from = resolveRefArg(root, id, opts.from);
+    to = typeof opts.to === 'string' ? resolveRefArg(root, id, opts.to) : resolveOrderCommit(root, id) ?? 'HEAD';
+  } catch (x) { return fail('executor', `${x.code}: run the order's placement and commit first`, `paths: ${x.code} ${x.message}`); }
+  const d = git(root, ['diff', '--name-only', `${from}..${to}`]);
+  if (d.status !== 0) return fail('executor', `the range ${from}..${to} does not exist: pass a commit that does`, `paths: git could not read the range ${from}..${to}`);
   const files = d.stdout.split('\n').filter(Boolean);
-  if (!files.length && !emptyOk(opts)) return nothing(`no file changed between ${opts.from} and ${to}`);
+  if (!files.length && !emptyOk(opts)) return nothing(`no file changed between ${from} and ${to}`);
   const allow = String(opts.allow).split(',').map((s) => s.trim()).filter(Boolean);
   // The log and the director files of other orders are always allowed (OBS-224).
   const always = ['.analucia/events.jsonl', `.analucia/evidence/${id}/**`, '.analucia/orders/**', '.analucia/amendments/**', '.analucia/verify/**', '.analucia/rollback/**', '.analucia/asks/**', '.analucia/director.lock', '.analucia/drafts/**'];
@@ -126,7 +132,7 @@ function checkPaths({ root, args: [id], opts }) {
 function checkTrailer({ root, args: [id], opts }) {
   if (!id || typeof opts.from !== 'string') return usage('trailer <order ID> --from <commit>');
   let r;
-  try { r = trailerCheck(root, id, { from: opts.from }); } catch (x) { return fail('executor', 'commit the work of the order with its trailer line "Analucia-Order: <ID>"', `nothing to check: ${x.message}`); }
+  try { r = trailerCheck(root, id, { from: opts.from }); } catch (x) { return fail('executor', 'commit the work of the order with its trailer line "Analucia-Order: <ID>"', `nothing to check: ${x.code ? `${x.code} ` : ''}${x.message}`); }
   if (!r.commits && !emptyOk(opts)) return nothing(`no commit in the range after ${opts.from}`);
   if (r.problems.length) return fail('executor', `amend nothing: add the trailer line "Analucia-Order: ${id}" to the commits listed in a new commit message note, or ask the director`, ...r.problems.map((p) => `  - ${p}`), `trailer: ${r.problems.length} of ${r.commits} commit(s) change code without the trailer of ${id}`);
   return pass(`trailer: ok (${r.commits} commit(s); ${r.code} change code and carry the trailer of ${id})`);
@@ -175,8 +181,12 @@ function checkReportSection({ root, args: [file, heading], opts }) {
 function checkSuite({ root, args: [id], opts }) {
   if (!id) return usage('suite <order ID>');
   let run;
-  const suiteEnded = watchSuite(root, id); // ORD-0071 part 3 (OBS-283): a background call says its own end
-  try { run = runProjectTests(root); } catch (x) {
+  // ORD-0077 (OBS-379): the same code, command and baseline as a passing record of this order: it is not run again.
+  const identity = suiteIdentity(root, id);
+  const code = identity ? codeIdentity(root) : null;
+  const reused = opts.fresh === true ? null : reusableSuiteCall(root, id, identity);
+  const suiteEnded = reused ? () => {} : watchSuite(root, id); // ORD-0071 part 3 (OBS-283): a background call says its own end
+  try { run = reused ?? runProjectTests(root); } catch (x) {
     if (x.output !== undefined) writeSuiteLog(root, id, x.output);
     return nothing(`the project's tests wrote no result (${x.message})`, 'executor', 'make the project test command run and write its result');
   } finally {
@@ -185,10 +195,12 @@ function checkSuite({ root, args: [id], opts }) {
   if (!run.ran) return nothing('the project tests ran no test');
   const failing = Object.entries(run.tests).filter(([, s]) => s === 'fail').map(([n]) => n);
   // ORD-0067 part 2: the whole output goes to a file; what is printed is a short summary and at most 20 failing names.
-  const log = writeSuiteLog(root, id, run.output);
-  const lines = [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...durationLines(run.ms, run.slowest ?? []), `suite: whole output in ${log}`];
+  const log = reused ? suiteLogRel(id) : writeSuiteLog(root, id, run.output);
+  const lines = reused
+    ? [`suite: reused from ${run.reused} (same code, command and baseline), not run again`, `suite: ${run.ran} test(s) recorded, ${failing.length} failing`]
+    : [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...durationLines(run.ms, run.slowest ?? []), `suite: whole output in ${log}`];
   const named = (label, names) => [...names.slice(0, SUITE_NAMES).map((n) => `  ${label}: ${n}`), ...(names.length > SUITE_NAMES ? [`  and ${names.length - SUITE_NAMES} more in ${log}`] : [])];
-  recordSuiteCall(root, id, run); // ORD-0060: a report may only state the total of a call that is recorded
+  if (!reused) recordSuiteCall(root, id, run, { identity, code }); // ORD-0060: a report may only state the total of a call that is recorded
   const file = join(root, baselineRel(id));
   if (existsSync(file)) {
     const before = JSON.parse(readFileSync(file, 'utf8')).tests;
@@ -288,6 +300,7 @@ function checkCounts({ root, args: [file, pattern], opts }) {
 
 // Changed test expectations: the tests the order removed, renamed, skipped or whose assertions it changed.
 export function changedTests(root, id, { from, to } = {}) {
+  from = resolveRefArg(root, id, from); // ORD-0075: {order_placed} resolves here too (RuleError when it cannot)
   const end = to ?? resolveOrderCommit(root, id) ?? 'HEAD';
   const d = git(root, ['diff', '--name-status', '--no-renames', `${from}..${end}`, '--', '*.mjs', '*.js', '*.cjs', '*.ts']);
   if (d.status !== 0) return { error: `git could not read the range ${from}..${end}`, items: [] };
@@ -305,7 +318,8 @@ export function changedTests(root, id, { from, to } = {}) {
 
 function checkChangedTests({ root, args: [id], opts }) {
   if (!id || typeof opts.from !== 'string') return usage('changed-tests <order ID> --from <commit> [--report <file>]');
-  const r = changedTests(root, id, { from: opts.from });
+  let r;
+  try { r = changedTests(root, id, { from: opts.from }); } catch (x) { return nothing(`${x.code ? `${x.code} ` : ''}${x.message}`, 'executor', `${x.code}: place the order and commit its work first`); }
   if (r.error) return nothing(r.error, 'executor', 'pass a --from commit that exists');
   const rel = typeof opts.report === 'string' ? opts.report : `.analucia/evidence/${id}/report.md`;
   const body = read(root, rel);

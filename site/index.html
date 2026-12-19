@@ -309,7 +309,7 @@ Document: Hosting options for the new app (order ORD-0018)
             <p class="small">You do not need Chocolatey, Visual Studio, Python or Docker.</p>
           </div>
           <ol class="start">
-            <li><div>Add the plugin<span class="cmd"><code id="c-add">claude plugin marketplace add AnaluciaAOS/analucia-aos</code><button type="button" class="copy" data-copy="c-add" hidden>Copy</button></span></div></li>
+            <li><div>Add the plugin<span class="cmd"><code id="c-add">claude plugin marketplace add https://github.com/AnaluciaAOS/analucia-aos.git</code><button type="button" class="copy" data-copy="c-add" hidden>Copy</button></span></div></li>
             <li><div>Install it<span class="cmd"><code id="c-install">claude plugin install analucia@analucia-aos --scope project</code><button type="button" class="copy" data-copy="c-install" hidden>Copy</button></span></div></li>
             <li><div>Open Claude Code in that same folder<span class="hint">Not in a subfolder: the plugin loads its guards only in the folder where it was installed. In a folder that is not set up yet, the first message says that the plugin is installed and the folder is not set up, and gives the exact aos init command to run. “Status:” appears only in a folder already set up.</span></div></li>
             <li><div>Answer the setup<span class="hint">aos init asks 15 closed questions in 3 blocks, with your progress and the time left: about 5 minutes. The first question chooses the language. A summary comes at the end, and nothing is written until you type CONFIRM.</span></div></li>

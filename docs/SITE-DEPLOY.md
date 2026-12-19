@@ -1,6 +1,6 @@
 # Putting the website online
 
-Current zip: built on 2026-11-24 from commit `e23421e` (the `site/` folder as it is in that commit, with `core.autocrlf=false`, so its files are the bytes of the commit), after the public repository had version 0.9.0. It has the orchestrator as an available section, the loop diagram and the nine launchers that say what 0.9.0 does, in four languages, and the http to https redirect in `.htaccess`. The previous zip (from `aea2063`) is kept next to it as `analucia-site.zip.before`.
+Current zip: built on 2026-12-09 from commit `d8ad008` (the `site/` folder as it is in that commit, with `core.autocrlf=false`, so its files are the bytes of the commit); it carries the full HTTPS install address in the four languages, and the previous zip (from `e23421e`) is kept next to it as `analucia-site-e23421e.zip`. It has the orchestrator as an available section, the loop diagram and the nine launchers that say what 0.9.0 does, in four languages, and the http to https redirect in `.htaccess`. The previous zip (from `aea2063`) is kept next to it as `analucia-site.zip.before`.
 
 For the owner. The site is five files and three language folders in `site/`. They are packed into one file, `analucia-site.zip`, that you upload to your hosting. It runs on any shared hosting with cPanel (Apache); nothing has to be installed.
 

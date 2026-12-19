@@ -12,8 +12,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { orderBranch, trailerPattern } from './order-branch.mjs';
+import { RuleError } from './state.mjs';
 
 export const ORDER_COMMIT = '{order_commit}';
+export const ORDER_PLACED = '{order_placed}';
 // Orders admitted with pins.plugin at or above this version get an error; older admitted orders a warning.
 export const MOVING_REF_SINCE = '0.3.0';
 
@@ -68,7 +70,7 @@ export function shellSegments(run) {
 export function isMovingRef(token, branches = new Set()) {
   if (token.includes('@{')) return true;
   const base = token.replace(SUFFIX_RE, '');
-  if (base === ORDER_COMMIT || SHA_RE.test(base)) return false;
+  if (base === ORDER_COMMIT || base === ORDER_PLACED || SHA_RE.test(base)) return false;
   if (MOVING_NAMES.has(base)) return true;
   if (MOVING_PREFIXES.some((p) => base.startsWith(p))) return true;
   return branches.has(base);
@@ -173,5 +175,33 @@ export function resolveOrderCommit(root, id) {
   return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
+// ORD-0075: {order_placed} is the commit that first added .analucia/orders/<id>.md (the placement of the order): the oldest
+// such commit in the history of the order's branch (of HEAD when it has none). A fixed starting point, computed, never written by hand.
+export function resolveOrderPlaced(root, id) {
+  const ref = orderBranch(root, id)?.ref ?? 'HEAD';
+  const r = spawnSync('git', ['-C', root, 'log', '--diff-filter=A', '--format=%H', ref, '--', `.analucia/orders/${id}.md`], { encoding: 'utf8' });
+  const shas = r.status === 0 ? r.stdout.split('\n').map((l) => l.trim()).filter((l) => /^[0-9a-f]{40}$/.test(l)) : [];
+  return shas.length ? shas[shas.length - 1] : null;
+}
+
 export const usesOrderCommit = (run) => run.includes(ORDER_COMMIT);
+export const usesOrderPlaced = (run) => run.includes(ORDER_PLACED);
 export const resolveRun = (run, sha) => run.split(ORDER_COMMIT).join(sha);
+export const resolvePlaced = (run, sha) => run.split(ORDER_PLACED).join(sha);
+
+// A value given directly to a check (--from {order_placed}): the placeholders resolved, or a RuleError.
+export function resolveRefArg(root, id, value) {
+  if (typeof value !== 'string') return value;
+  let out = value;
+  if (usesOrderPlaced(out)) {
+    const sha = resolveOrderPlaced(root, id);
+    if (!sha) throw new RuleError('E_NO_ORDER_PLACED', `no commit adds .analucia/orders/${id}.md: ${ORDER_PLACED} cannot be resolved`);
+    out = resolvePlaced(out, sha);
+  }
+  if (usesOrderCommit(out)) {
+    const sha = resolveOrderCommit(root, id);
+    if (!sha) throw new RuleError('E_NO_ORDER_COMMIT', `no commit has the trailer line "Analucia-Order: ${id}": ${ORDER_COMMIT} cannot be resolved`);
+    out = resolveRun(out, sha);
+  }
+  return out;
+}
