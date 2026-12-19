@@ -320,6 +320,11 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
     }
     if (after.has(id)) out(t('sign.commits_after', { id, n: after.get(id).length, list: listLine(after.get(id)) }));
     out(t('sign.checking', { id, title: titleOf(root, id) }));
+    // ORD-0077 (OBS-379): how long the last suite took, that a recorded result is reused, and not to click in the window.
+    if (readProject(root)?.tests) {
+      const ms = lastSuiteMs(root);
+      out(ms === null ? t('sign.verify_suite_unknown') : t('sign.verify_suite', { min: Math.max(1, Math.round(ms / 60000)) }));
+    }
     const rows = failureTable(orderText(root, id) ?? '') ?? [];
     const onCheck = (c) => {
       out(c.passed ? t(c.passed_on_second_run ? 'sign.check_pass_second' : 'sign.check_pass', { name: c.name }) : t('sign.check_fail', { name: c.name, exit: c.exit, expected: c.expect_exit }));

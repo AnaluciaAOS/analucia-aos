@@ -59,6 +59,7 @@ export const ERRORS = {
   E_HANDOVER: { who: 'director', next: 'Run aos handover --notes <file> with what is in progress and why, then tell the owner to open a new session.' },
   E_LOOSE_FILE: { who: 'director', next: 'Delete the loose numbered file; a draft is named by its topic.' },
   E_NO_ORDER: { who: 'director', next: 'Write the order file .analucia/orders/ORD-NNNN.md; the executor does no work without it.' },
+  E_NO_ORDER_PLACED: { who: 'executor', next: 'Commit the order file .analucia/orders/ORD-NNNN.md (the owner places it with aos sign), then run the check again.' },
   E_NO_ORDER_COMMIT: { who: 'executor', next: 'Commit with the trailer Analucia-Order: ORD-NNNN of the order, then ask for verify.' },
   E_NO_ORDER_TRAILER: { who: 'executor', next: 'Amend the listed commit so its message ends with the trailer Analucia-Order: ORD-NNNN of the order you are running, then push again.' },
   E_NOT_LIBRARY_CHECK: { who: 'director', next: 'Replace each check the message names by a library check (aos check --list) or the project test command, then run aos drafts again.' },

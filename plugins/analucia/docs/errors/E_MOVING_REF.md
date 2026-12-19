@@ -11,7 +11,7 @@ Who acts: `director`
 **Replace the moving ref named in the message (HEAD, a branch or a remote ref) with a commit SHA or {order_commit} in the verify file, then run aos validate again.** (director)
 
 1. Wrong: `git diff --quiet 8ea118d HEAD -- core`.
-2. Right: `git diff --quiet 8ea118d {order_commit} -- core` (the newest commit with the trailer `Analucia-Order: ORD-NNNN`), or a fixed SHA.
+2. Right: `git diff --quiet {order_placed} {order_commit} -- core` (from the placement of the order to its newest commit with the trailer `Analucia-Order: ORD-NNNN`), or a fixed SHA.
 3. Refresh `director.lock`, then `node plugins/analucia/bin/aos.mjs validate`.
 
 ## Patterns

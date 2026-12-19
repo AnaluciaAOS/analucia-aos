@@ -310,7 +310,7 @@ Document: Hosting options for the new app (order ORD-0018)
             <p class="small">Você não precisa de Chocolatey, Visual Studio, Python nem Docker.</p>
           </div>
           <ol class="start">
-            <li><div>Adicione o plugin<span class="cmd"><code id="c-add">claude plugin marketplace add AnaluciaAOS/analucia-aos</code><button type="button" class="copy" data-copy="c-add" hidden>Copiar</button></span></div></li>
+            <li><div>Adicione o plugin<span class="cmd"><code id="c-add">claude plugin marketplace add https://github.com/AnaluciaAOS/analucia-aos.git</code><button type="button" class="copy" data-copy="c-add" hidden>Copiar</button></span></div></li>
             <li><div>Instale<span class="cmd"><code id="c-install">claude plugin install analucia@analucia-aos --scope project</code><button type="button" class="copy" data-copy="c-install" hidden>Copiar</button></span></div></li>
             <li><div>Abra o Claude Code nessa mesma pasta<span class="hint">Não em uma subpasta: o plugin carrega suas proteções só na pasta onde foi instalado. Em uma pasta ainda não configurada, a primeira mensagem diz que o plugin está instalado e que a pasta não está configurada, e mostra o comando aos init exato para executar. “Status:” aparece só em uma pasta já configurada.</span></div></li>
             <li><div>Responda à configuração<span class="hint">O aos init faz 15 perguntas fechadas em 3 blocos, com o seu progresso e o tempo restante: cerca de 5 minutos. A primeira pergunta escolhe o idioma. No fim aparece um resumo, e nada é gravado até você digitar CONFIRM.</span></div></li>

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { derive } from './derive.mjs';
 import { GIT_TIMEOUT_MS, applyFailFastConfig } from './git-timeout.mjs';
 import { NOT_FOUND_EXIT, RUNNER } from './launchers.mjs';
-import { resolveOrderCommit } from './verify-refs.mjs';
+import { resolveOrderCommit, resolveRefArg } from './verify-refs.mjs';
 import { writeHandoff } from './handoff.mjs';
 import { appendEvent, logPath, readLog, timestampFor, verifyChain } from './log.mjs';
 import { loadDenylist, matchingRules } from './denylist.mjs';
@@ -601,6 +601,7 @@ export function trailerProblems(root, commits, { started = null, order = null } 
 // changes code carries the trailer of the order. Meant for verify files; it reads git only and changes nothing.
 export function trailerCheck(root, id, { from } = {}) {
   if (!from) throw new RuleError('E_MISSING_FIELD', 'usage: aos trailer check <order ID> --from <commit>');
+  from = resolveRefArg(root, id, from); // ORD-0075: {order_placed} and {order_commit} are accepted here too
   const base = git(root, ['rev-parse', '--verify', '-q', `${from}^{commit}`]);
   if (base.status !== 0) throw new RuleError('E_FILE_MISSING', `the commit ${JSON.stringify(from)} of --from does not exist in this repository`);
   const to = resolveOrderCommit(root, id);

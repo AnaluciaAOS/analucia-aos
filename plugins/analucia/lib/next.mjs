@@ -7,6 +7,7 @@
 // a blocked order › a queued order › nothing pending.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
+import { ARRANQUE_REL, waitsForDt } from './arranque.mjs';
 import { aosCommand } from './cli.mjs';
 import { DIRECTOR_ENTRY_REL, listDrafts } from './drafts.mjs';
 import { findRoot, openRuns } from './guards.mjs';
@@ -58,6 +59,9 @@ export function nextStep(start, { explicit = false, session = null } = {}) {
     if (launcherAt(root ?? here, 'INICIAR')) return { who: 'owner', key: 'next.init', vars: { dir }, how: how('INICIAR', 'init'), root };
     return { who: 'anyone', key: 'next.install_launchers', vars: { dir, cmd: cmd('launchers install') }, root };
   }
+
+  // ORD-0078: the start text of the DT was written and the DT has not presented a draft yet: the owner gives it to him.
+  if (waitsForDt(root)) return { who: 'owner', key: 'next.give_dt', vars: { file: ARRANQUE_REL }, root };
 
   const { events } = readLog(root);
   const state = replay(events);

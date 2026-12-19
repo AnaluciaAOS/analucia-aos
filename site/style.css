@@ -176,6 +176,8 @@ footer .wrap { border-top: 1px solid var(--line); padding-top: 14px; display: fl
 /* B. Copy buttons (shown by the script; without it the commands are plain text to select). */
 .cmd { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
 .cmd code { margin-top: 0; flex: 1; min-width: 0; }
+/* ORD-0073: a command is never cut. It wraps at spaces, and inside the address only where the address does not fit. */
+.cmd code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy { font: 600 13px/1 var(--sans); padding: 8px 10px; border-radius: 6px; border: 1.5px solid var(--ink); background: var(--card); color: var(--ink); cursor: pointer; }
 .copy:hover { background: var(--accbg); }
 .copy:focus-visible, .step-toggle:focus-visible, .filters button:focus-visible, .flow [data-step]:focus-visible { outline: 3px solid var(--acc); outline-offset: 3px; }

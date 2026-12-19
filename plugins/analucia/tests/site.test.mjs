@@ -106,7 +106,7 @@ test('the install commands are real: read from README.md, .claude-plugin/marketp
   const html = read('index.html');
   const code = (id) => new RegExp(`<code id="${id}">([^<]+)</code>`).exec(html)[1];
   // ORD-0026 F: the organization AnaluciaAOS, the marketplace and plugin names from the manifests.
-  assert.equal(code('c-add'), `claude plugin marketplace add AnaluciaAOS/${market.name}`);
+  assert.equal(code('c-add'), `claude plugin marketplace add https://github.com/AnaluciaAOS/${market.name}.git`);
   assert.equal(code('c-install'), `claude plugin install ${plugin.name}@${market.name} --scope project`);
   for (const c of [code('c-add'), code('c-install')]) assert.ok(readme.includes(c), `README.md has ${c}`);
   // ORD-0026 G: step 3 never asks for the long cache path.
