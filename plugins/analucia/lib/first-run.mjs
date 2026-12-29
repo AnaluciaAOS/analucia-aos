@@ -62,6 +62,7 @@ export function dispatchLines(r, t, root = null, { brief = false } = {}) {
   const lines = [];
   for (const d of r.did) {
     if (d.verified) lines.push(t('dispatch.verified', { id: d.verified }));
+    else if (d.verify_failed) lines.push(t('dispatch.verify_failed', { id: d.verify_failed, code: d.code }));
     else if (d.placed) lines.push(t('dispatch.placed', { ids: d.placed.join(', ') }));
     if (d.push) lines.push(placementPushLine(t, d.push)); // ORD-0071 part 1: where the placement went, or why not
   }

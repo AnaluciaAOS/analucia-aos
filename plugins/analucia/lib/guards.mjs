@@ -545,8 +545,26 @@ export const orderTrailers = (message) => [...message.matchAll(TRAILER_RE)].map(
 // core/secret-patterns.json stays as a generated mirror for existing readers; a test keeps the two equal.
 export const secretPatterns = tokenPatterns;
 
-// The commits being pushed: <remote>/<branch>..HEAD (or everything not yet on the remote for a new branch).
-export function pushedCommits(root, remote = 'origin') {
+// The commits being pushed. With the ref updates git hands to the hook (ORD-0086: "<local ref> <local sha> <remote ref>
+// <remote sha>" per line) each ref is checked for itself: the commits from its remote sha when that is known, else
+// those not on the remote yet; a deletion carries none. With no updates (run by hand) it is <remote>/<branch>..HEAD,
+// or everything not yet on the remote for a new branch.
+const ZERO_SHA = /^0+$/;
+export function pushedCommits(root, remote = 'origin', updates = []) {
+  if (updates.length) {
+    const seen = new Set();
+    const commits = [];
+    const ranges = [];
+    for (const u of updates) {
+      if (ZERO_SHA.test(u.localSha)) continue; // a deletion carries no commit
+      const known = !ZERO_SHA.test(u.remoteSha) && git(root, ['cat-file', '-e', `${u.remoteSha}^{commit}`]).status === 0;
+      const r = git(root, known ? ['rev-list', '--reverse', `${u.remoteSha}..${u.localSha}`] : ['rev-list', '--reverse', u.localSha, '--not', `--remotes=${remote}`]);
+      if (r.status !== 0) throw new RuleError('E_PUSH_REFS', `push refused: the commits of ${u.localRef || u.localSha} cannot be listed (${(r.stderr || '').trim().split('\n')[0] || 'git rev-list failed'}), so the guard cannot judge the push`);
+      for (const sha of r.stdout.split('\n').filter(Boolean)) if (!seen.has(sha)) { seen.add(sha); commits.push(sha); }
+      ranges.push(known ? `${u.remoteRef.replace(/^refs\/heads\//, '')}@${u.remoteSha.slice(0, 7)}..${u.localSha.slice(0, 7)}` : `${(u.localRef || u.localSha).replace(/^refs\/heads\//, '')} (not on ${remote})`);
+    }
+    return { range: ranges.join(', ') || `no commits (${remote})`, commits };
+  }
   const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
   const base = `refs/remotes/${remote}/${branch}`;
   const hasBase = git(root, ['rev-parse', '--verify', '-q', base]).status === 0;
@@ -611,23 +629,52 @@ export function trailerCheck(root, id, { from } = {}) {
   return { from: base.stdout.trim(), to, commits: commits.length, code: code.length, problems: trailers };
 }
 
+// ORD-0086: the folder that holds the repository's own log (the main working folder, from the common git directory),
+// which a second working folder (git worktree) shares. Null when it cannot be found.
+export function mainFolderOf(root) {
+  const r = git(root, ['rev-parse', '--git-common-dir']);
+  if (r.status !== 0 || !r.stdout.trim()) return null;
+  const common = resolve(root, r.stdout.trim());
+  return basename(common) === '.git' ? dirname(common) : null;
+}
+const sameFolder = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+// The events the guard judges by: the log of the main folder (read only, required, whole chain) and the log of the
+// current folder when it is another one (whole chain too), in time order, so a later finish wins.
+function guardEvents(root) {
+  const main = mainFolderOf(root) ?? root;
+  const sources = [{ folder: main, label: 'the main folder' }];
+  if (!sameFolder(main, root)) sources.push({ folder: root, label: 'this folder' });
+  const all = [];
+  for (const { folder, label } of sources) {
+    const file = join(folder, '.analucia', 'events.jsonl');
+    if (!existsSync(file)) {
+      if (folder === main) throw new RuleError('E_PUSH_LOG_MISSING', `push refused: there is no .analucia/events.jsonl in ${label} (${toPosix(folder)}), so the runs of the orders cannot be found`);
+      continue;
+    }
+    const buf = readFileSync(file);
+    const broken = verifyChain(buf);
+    if (broken) throw new RuleError('E_PUSH_LOG_BROKEN', `push refused: the log of ${label} (${toPosix(file)}) has a broken chain at line ${broken.line}: ${broken.message}`);
+    for (const l of buf.toString('utf8').split('\n')) {
+      try { all.push(JSON.parse(l)); } catch { /* blank line */ }
+    }
+  }
+  return all.map((e, i) => ({ e, i, t: Date.parse(e?.ts) })).sort((a, b) => (Number.isNaN(a.t) || Number.isNaN(b.t) ? a.i - b.i : a.t - b.t || a.i - b.i)).map((x) => x.e);
+}
+
 function commitChecks(root, commits) {
   const started = new Set();
   const open = new Set();
   const finished = new Map();
   const closed = new Set();
   const late = [];
-  const logFile = join(root, '.analucia', 'events.jsonl');
-  if (existsSync(logFile)) {
-    for (const l of readFileSync(logFile, 'utf8').split('\n')) {
-      try {
-        const e = JSON.parse(l);
-        if (e.type === 'run.started') { started.add(e.subject); open.add(e.subject); }
-        // ORD-0041 part 8 (AMD-0015 §6): the last run.finished of each order, and whether a run of it is open now.
-        if (e.type === 'run.finished') { open.delete(e.subject); finished.set(e.subject, e.ts); }
-        // ORD-0051 part 5 item 4: an order already closed has nothing left to protect; its commits pass (the merge to main).
-        if (e.type === 'order.state_changed' && e.payload?.to === 'closed') closed.add(e.subject);
-      } catch { /* blank line */ }
+  if (commits.length) {
+    for (const e of guardEvents(root)) {
+      // ORD-0041 part 8 (AMD-0015 §6): the last run.finished of each order, and whether a run of it is open now.
+      if (e.type === 'run.started') { started.add(e.subject); open.add(e.subject); }
+      if (e.type === 'run.finished') { open.delete(e.subject); finished.set(e.subject, e.ts); }
+      // ORD-0051 part 5 item 4: an order already closed has nothing left to protect; its commits pass (the merge to main).
+      if (e.type === 'order.state_changed' && e.payload?.to === 'closed') closed.add(e.subject);
     }
   }
   const patterns = secretPatterns();
@@ -747,13 +794,18 @@ export const inAgentSession = (env = process.env) => Boolean(env.CLAUDECODE || e
 export function parsePushRefs(text) {
   return String(text ?? '').split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 3 && /^refs\//.test(f[2])).map((f) => f[2]);
 }
+// ORD-0086: the whole line of each ref git hands to the hook.
+export function parsePushUpdates(text) {
+  return String(text ?? '').split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 4 && /^refs\//.test(f[2]))
+    .map(([localRef, localSha, remoteRef, remoteSha]) => ({ localRef, localSha, remoteRef, remoteSha }));
+}
 export function protectedPushProblems(root, refs) {
   const project = projectOf(root);
   const protectedNames = Array.isArray(project.protected_branches) && project.protected_branches.every((b) => typeof b === 'string') ? project.protected_branches : ['main', 'master'];
   return refs.filter((r) => protectedNames.some((b) => r === `refs/heads/${b}`));
 }
 
-export function checkPush(root, { remote = 'origin', url, refs = [], env = process.env } = {}) {
+export function checkPush(root, { remote = 'origin', url, refs = [], updates = [], env = process.env } = {}) {
   const pj = join(root, '.analucia', 'project.json');
   const project = existsSync(pj) ? JSON.parse(readFileSync(pj, 'utf8')) : {};
   // ORD-0042 part 5: each push is checked against the account of its remote (push_accounts, else github_owner).
@@ -777,7 +829,7 @@ export function checkPush(root, { remote = 'origin', url, refs = [], env = proce
   const toProtected = inAgentSession(env) && env.AOS_OWNER_PUSH !== '1' ? protectedPushProblems(root, refs) : [];
   if (toProtected.length) throw new RuleError('E_PROTECTED_PUSH', `push refused: this push inside an agent session updates the protected branch ${toProtected.map((r) => r.replace('refs/heads/', '')).join(', ')}. An agent pushes the branch of its order; the owner brings work to the protected branch (the step to main of "aos sign", at their own terminal)`);
   // SPEC-0004 §4–§5: every commit being pushed.
-  const { range, commits } = pushedCommits(root, remote);
+  const { range, commits } = pushedCommits(root, remote, updates);
   refuseCommits(root, commits, { range, project });
   return { owner, url: redactUrl(remoteUrl), range, commits: commits.length };
 }

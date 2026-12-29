@@ -17,6 +17,8 @@ const TAP_SUITE = [
   "const failing = readFileSync('state.txt', 'utf8').split('\\n').filter(Boolean);",
   "console.log('TAP version 13');",
   "['admin menu has 7 links', 'prices rounding', 'login works'].forEach((n, i) => console.log(`${failing.includes(n) ? 'not ok' : 'ok'} ${i + 1} - ${n}`));",
+  "const bad = ['admin menu has 7 links', 'prices rounding', 'login works'].filter((n) => failing.includes(n)).length;",
+  "console.log(`# tests 3\\n# pass ${3 - bad}\\n# fail ${bad}\\n# cancelled 0\\n# skipped 0`);",
   'process.exitCode = failing.length ? 1 : 0;', ''].join('\n');
 const JUNIT_SUITE = [
   "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';",

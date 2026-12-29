@@ -117,13 +117,14 @@ export const cyclesOf = (order) => order?.reopens ?? 0;
 
 // ---------- what to do next ----------
 // { action, ... } without changing anything. action: halt | broken_log | verify | place | session | wait | idle | owner.
-export function planNext(root, { session = null } = {}) {
+export function planNext(root, { session = null, skip = [] } = {}) {
   if (existsSync(join(root, '.analucia', 'HALT'))) return { action: 'halt' };
   if (!existsSync(logPath(root))) return { action: 'idle' };
   if (verifyChain(readFileSync(logPath(root)))) return { action: 'broken_log' };
   const { events } = readLog(root);
   const orders = replay(events).orders;
-  const delivered = Object.keys(orders).filter((id) => orders[id].state === 'delivered').sort();
+  // ORD-0081 part 5: an order whose verification failed in this call is not verified again in it.
+  const delivered = Object.keys(orders).filter((id) => orders[id].state === 'delivered' && !skip.includes(id)).sort();
   if (delivered.length) return { action: 'verify', ids: delivered };
   const ready = placeableDrafts(root, events).map((d) => d.id);
   if (ready.length) return { action: 'place', ids: ready };
@@ -185,17 +186,19 @@ export function draftProposal(root, topic) {
 // Returns { stopped, did, next }: next is the proposal of the next run when that is what comes.
 export function dispatch(root, { now = () => new Date(), dryRun = false, maxSteps = 20 } = {}) {
   const did = [];
+  const failed = [];
   const first = planNext(root);
   if (first.action === 'halt' || first.action === 'broken_log') return { stopped: first.action, did };
   const got = acquire(root);
   if (!got.ok) return { stopped: 'busy', pid: got.pid, did };
   try {
     for (let i = 0; i < maxSteps; i += 1) {
-      const plan = planNext(root);
+      const plan = planNext(root, { skip: failed });
       if (plan.action === 'verify') {
         if (dryRun) { did.push({ would_verify: plan.ids }); return { stopped: 'dry_run', did }; }
+        // ORD-0081 part 5 (OBS-305): a failed verification is reported at the end and the plan goes on with the others.
         for (const id of plan.ids) {
-          try { verify(root, id, { now: now() }); did.push({ verified: id }); } catch (x) { did.push({ verify_failed: id, code: x.code ?? 'error' }); return { stopped: 'verify_failed', did }; }
+          try { verify(root, id, { now: now() }); did.push({ verified: id }); } catch (x) { failed.push(id); did.push({ verify_failed: id, code: x.code ?? 'error' }); }
         }
         continue;
       }
@@ -206,10 +209,10 @@ export function dispatch(root, { now = () => new Date(), dryRun = false, maxStep
         if (!r.placed.length) return { stopped: 'place_refused', did };
         continue;
       }
-      if (plan.action === 'session') return { stopped: 'next_run', did, next: proposalFor(root, plan) };
-      return { stopped: plan.action, step: plan.step, did };
+      if (plan.action === 'session') return { stopped: 'next_run', did, ...(failed.length ? { failed } : {}), next: proposalFor(root, plan) };
+      return { stopped: plan.action, step: plan.step, did, ...(failed.length ? { failed } : {}) };
     }
-    return { stopped: 'max_steps', did };
+    return { stopped: 'max_steps', did, ...(failed.length ? { failed } : {}) };
   } finally {
     release(root);
   }

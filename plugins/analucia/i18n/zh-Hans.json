@@ -376,6 +376,8 @@
     "sign.suite_took": "放置时会运行全部测试作为基线；上一次记录的运行大约用了 {min} 分钟。请不要关闭此窗口。",
     "sign.verify_suite": "验证时可能会运行全部测试；上一次大约用了 {min} 分钟。相同代码、命令和基线已有记录的结果会被复用，只需几秒。请不要在窗口内点击。",
     "sign.verify_suite_unknown": "验证时可能会运行全部测试；上一次用了多久未知。相同代码、命令和基线已有记录的结果会被复用，只需几秒。请不要在窗口内点击。",
+    "sign.suite_reused": "suite: reused from {run}",
+    "sign.suite_ran": "suite: ran now ({min} min)",
     "sign.suite_unknown":"放置时会运行全部测试作为基线；上一次运行用了多久尚不清楚。请不要关闭此窗口。",
     "sign.step_order": "正在放置第 {i}/{n} 个订单：{id}",
     "sign.step_baseline_start": "  {id} 的测试基线：开始。",
@@ -582,6 +584,7 @@
     "ok.permissions_apply": "已写入 {n} 个权限文件",
     "launcher.what.PERMISOS": "双击查看并应用这个项目的权限，仅限你本人",
     "dispatch.verified": "已验证 {id}。",
+    "dispatch.verify_failed": "{id} 验证失败（{code}）；由负责人查看。",
     "dispatch.placed": "已放置：{ids}。",
     "dispatch.stop.halt": "项目已停止。什么也没有打开。",
     "dispatch.stop.broken_log": "事件日志已损坏。什么也没有打开。",
@@ -648,6 +651,7 @@
     "plan.tests_proposed": "建议的 tests 键：\"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}（仅在 CONFIRM 之后写入）。",
     "plan.tests_missing": ".analucia/project.json 缺少 \"tests\" 键：未识别出测试运行器。它有两个字段：\"command\" 和 \"report\"（\"tap\" 或 \"junit:<路径>\"）。",
     "adopt.tests_proposed": "为 .analucia/project.json 建议的 tests 键：\"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}。本次审计不在那里写入任何内容；仅在 CONFIRM 之后由设置写入。",
+    "sign.check_corrected": "check corrected on {date} by the owner's decision: {words}",
     "drafts.no_tests_key": "{where} 会运行测试，但 .analucia/project.json 没有 \"tests\" 键：请添加 \"tests\" 及其两个字段 \"command\" 和 \"report\"（\"tap\" 或 \"junit:<路径>\"）。"
   }
 }

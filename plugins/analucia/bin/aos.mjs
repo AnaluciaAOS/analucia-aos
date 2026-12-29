@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { derive, summarize } from '../lib/derive.mjs';
 import {
   agentsMdSync, checkPush, checkRoles, checkWriteback, checkWritebackNote, compactNote, findRoot, halt, installGitHooks, preToolUse, resume, sessionEnd, sessionStart,
-  trailerCheck, parsePushRefs, openRuns, waitingStopNote,
+  trailerCheck, parsePushRefs, parsePushUpdates, openRuns, waitingStopNote,
 } from '../lib/guards.mjs';
 import { ALERT_NEXT, alertLine, costRecord, costSummary, currentMonth, readProject, statusLines } from '../lib/cost.mjs';
 import { admit, close, pauseOrder, releaseRun, requirePreflight, resumeOrder, runFinish, runStart, runTake, verify } from '../lib/lifecycle.mjs';
@@ -77,8 +77,10 @@ import { waitingLine } from '../lib/waiting.mjs';
 import { sessionName, sessionNameOutput } from '../lib/session-names.mjs';
 import { wrongProjectNote } from '../lib/wrong-project.mjs';
 import { docsCheck } from '../lib/earlier-records.mjs';
+import { antecedents, formatAntecedents } from '../lib/antecedents.mjs';
 import { addBacklog, amend, dependsLines, pendingAmendments } from '../lib/orders-from-decisions.mjs';
 import { declaredExecutor } from '../lib/executor-lane.mjs';
+import { orderWithdraw, verifyFix } from '../lib/verify-fix.mjs';
 import { withdrawPlacement } from '../lib/half-placed.mjs';
 import { refuseForbidden } from '../lib/denylist.mjs';
 import { runContinue, runWait } from '../lib/run-wait.mjs';
@@ -161,7 +163,10 @@ const USAGE = [
   '       aos placement withdraw <order ID> --reason "<why>"   (a placement that was cut: the director, never an executor)',
   '       aos handover [--notes <file>] | aos sessions --stale | aos run wait <ID> --for "<the owner\'s step>" | aos run continue <ID>',
   '       aos backlog add "<idea>" | aos amend <order ID> --text <file> --decision "<owner words>" [--deviation "<what differs>"]',
+  '       aos verify-fix <order ID> --check "<exact name>" --run "<new command>" --decision "<owner words>"   (director: corrects one check, never its name or expected exit)',
+  '       aos order withdraw <order ID> --reason "completed by evidence ORD-NNNN | superseded by ORD-NNNN" --decision "<owner words>"   (director: a queued, blocked or delivered order; a delivered one keeps its evidence)',
   '       aos ids',
+  '       aos antecedents "<request>" [--json]',
   '       aos docs check <order ID>',
   '       aos replaced check <order ID>',
   '       aos trailer check <order ID> --from <commit>',
@@ -184,13 +189,14 @@ const BOOLEAN_FLAGS = new Set(['dry-run', 'check', 'no-audit', 'install-launcher
 // Flags that may be given several times (aos decision record --order A --order B): kept as a list in opts.<key>s.
 const REPEATED_FLAGS = new Set(['order']);
 
-function parseArgs(args) {
+// `--check` takes no value, except in `aos verify-fix --check "<exact name>"` (ORD-0082): the name of the check.
+function parseArgs(args, cmd) {
   const opts = {};
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i].startsWith('--')) {
       const key = args[i].slice(2);
-      if (BOOLEAN_FLAGS.has(key)) {
+      if (BOOLEAN_FLAGS.has(key) && !(key === 'check' && cmd === 'verify-fix')) {
         opts[key] = true;
         continue;
       }
@@ -686,13 +692,16 @@ function cmdHook({ opts, positional }) {
     return 0;
   }
   if (positional[0] === 'pre-tool-use') {
-    // ORD-0051 part 6 item 6: what a call leaves in the background, or stops, is recorded for a session that has an open run.
-    try {
-      const s = typeof input.session_id === 'string' ? input.session_id : null;
-      if (s && backgroundCall(input)) recordBackground(root, input, openRuns(readLog(root).events).some((r) => r.session === s));
-    } catch { /* a help: the call goes on */ }
+    // ORD-0081 part 2: decide first, record after. A command the hook refuses leaves no `background.open`.
     const message = preToolUse(root, input);
-    if (!message) return 0;
+    // ORD-0051 part 6 item 6: what a call leaves in the background, or stops, is recorded for a session that has an open run.
+    if (!message) {
+      try {
+        const s = typeof input.session_id === 'string' ? input.session_id : null;
+        if (s && backgroundCall(input)) recordBackground(root, input, openRuns(readLog(root).events).some((r) => r.session === s));
+      } catch { /* a help: the call goes on */ }
+      return 0;
+    }
     // ORD-0040 part 2 (OBS-127): a blocked write of an order or a verify file says where a draft goes, and that an
     // order needs its verify file.
     // ORD-0043 part 10: a write in the .analucia/ of another project has its own code and next step, and no draft hint.
@@ -748,7 +757,7 @@ function cmdCheckPush({ positional }, root) {
     // The pre-push hook's standard input lists the refs being pushed; a terminal has none.
     let stdin = '';
     if (!process.stdin.isTTY) { try { stdin = readFileSync(0, 'utf8'); } catch { /* no input */ } }
-    const r = checkPush(root, { remote: positional[0] || 'origin', url: positional[1] || undefined, refs: parsePushRefs(stdin) });
+    const r = checkPush(root, { remote: positional[0] || 'origin', url: positional[1] || undefined, refs: parsePushRefs(stdin), updates: parsePushUpdates(stdin) });
     process.stdout.write(`check-push: ok (${r.owner}, ${r.url}; ${r.commits} commit(s) in ${r.range}: order trailers and secret patterns clean)\n`);
     return 0;
   } catch (x) {
@@ -1435,10 +1444,44 @@ function cmdAmend({ opts, positional }, root) {
   try {
     const r = amend(root, id, { textFile: resolve(root, String(opts.text)), decision: String(opts.decision), deviation: typeof opts.deviation === 'string' ? opts.deviation : null, title: typeof opts.title === 'string' ? opts.title : null });
     const b = r.budget;
-    process.stdout.write(`${r.id} ${r.pending ? `written to ${r.rel}: it DEVIATES from the owner's words and waits for his confirmation in FIRMAR` : `placed at ${r.rel}, listed in director.lock`}\nbudget: ${b.partsLeft} part(s) left, ${b.attemptsLeft} attempt(s) left, ${b.runsNeeded} run(s) needed\n`);
+    process.stdout.write(`${r.id} ${r.pending ? `written to ${r.rel}: it DEVIATES from the owner's words and waits for his confirmation in FIRMAR` : `placed at ${r.rel}, listed in director.lock${r.formal ? '; purely formal: a delivered order stays delivered' : ''}`}\nbudget: ${b.partsLeft} part(s) left, ${b.attemptsLeft} attempt(s) left, ${b.runsNeeded} run(s) needed\n`);
     return 0;
   } catch (x) {
     return refuse('amend', x);
+  }
+}
+
+// aos verify-fix <order> --check "<exact name>" --run "<new command>" --decision "<owner words>" (ORD-0082 part 5, OBS-302):
+// the director corrects the command of one check, never its name or its expected exit; the old file text is kept.
+function cmdVerifyFix({ opts, positional }, root) {
+  const id = positional[0];
+  if (!id || typeof opts.check !== 'string' || typeof opts.run !== 'string') {
+    process.stderr.write('usage: aos verify-fix <order ID> --check "<exact name of the check>" --run "<new command>" --decision "<the owner\'s words>"\n');
+    return 2;
+  }
+  try {
+    const r = verifyFix(root, id, { check: opts.check, run: opts.run, decision: typeof opts.decision === 'string' ? opts.decision : '', expectExit: opts['expect-exit'], newName: opts['new-name'], agent: parseAgent(opts) });
+    process.stdout.write(`${id}: check ${JSON.stringify(r.check)} corrected (only its command; name and expected exit kept). Old text kept in ${r.history}. Old command: ${r.old}\n`);
+    return 0;
+  } catch (x) {
+    return refuse('verify-fix', x);
+  }
+}
+
+// aos order withdraw <order> --reason "completed by evidence ORD-NNNN | superseded by ORD-NNNN" --decision "<owner words>"
+// (ORD-0082 part 6): a queued or blocked order that cannot move leaves with a recorded reason; the director's, never an executor's.
+function cmdOrder({ opts, positional }, root) {
+  const id = positional[1];
+  if (positional[0] !== 'withdraw' || !id || typeof opts.reason !== 'string') {
+    process.stderr.write('usage: aos order withdraw <order ID> --reason "completed by evidence ORD-NNNN | superseded by ORD-NNNN" --decision "<the owner\'s words>"\n');
+    return 2;
+  }
+  try {
+    const r = orderWithdraw(root, id, { reason: opts.reason, decision: typeof opts.decision === 'string' ? opts.decision : '', agent: parseAgent(opts) });
+    process.stdout.write(`${id}: withdrawn from ${r.from} (${r.reason}); recorded as superseded by ${r.by}. Runs and budget are untouched.\n`);
+    return 0;
+  } catch (x) {
+    return refuse('order withdraw', x);
   }
 }
 
@@ -1483,6 +1526,17 @@ function cmdIds(_args, root) {
   const width = Math.max(0, ...map.records.map((r) => r.id.length));
   for (const r of map.records) process.stdout.write(`${r.id.padEnd(width)}  =  ${r.under_code}${r.id === r.under_code ? '' : `  ${t('ids.same_record')}`}\n`);
   process.stdout.write(`${t('ids.next', { order: map.next.order, amendment: map.next.amendment, ask: map.next.ask })}\n`);
+  return 0;
+}
+
+// aos antecedents "<request>" [--json] (ORD-0085): the earlier records that answer a request; it writes nothing.
+function cmdAntecedents({ opts, positional }, root) {
+  if (!positional.length) {
+    process.stderr.write('usage: aos antecedents "<request>" [--json]\n');
+    return 2;
+  }
+  const r = antecedents(root, positional.join(' '));
+  process.stdout.write(`${opts.json ? JSON.stringify(r, null, 2) : formatAntecedents(r)}\n`);
   return 0;
 }
 
@@ -1954,6 +2008,7 @@ const commands = {
   preflight: cmdPreflight,
   docs: cmdDocs,
   ids: cmdIds,
+  antecedents: cmdAntecedents,
   next: cmdNext,
   launchers: cmdLaunchers,
   dispatch: cmdDispatch,
@@ -1963,6 +2018,8 @@ const commands = {
   backlog: cmdBacklog,
   placement: cmdPlacement,
   amend: cmdAmend,
+  'verify-fix': cmdVerifyFix,
+  order: cmdOrder,
   handover: cmdHandover,
   sessions: cmdSessions,
   queue: cmdQueue,
@@ -1995,7 +2052,7 @@ if (!commands[cmd]) {
 }
 let parsed;
 try {
-  parsed = parseArgs(rest);
+  parsed = parseArgs(rest, cmd);
 } catch (x) {
   process.stderr.write(`aos: ${x.message}\n`);
   process.exit(2);

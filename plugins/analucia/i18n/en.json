@@ -375,6 +375,8 @@
     "sign.suite_took": "Placing runs the whole test suite as the baseline; the last recorded suite call took about {min} min. Do not close this window.",
     "sign.verify_suite": "Checking can run the whole test suite; the last one took about {min} min. A result already recorded for the same code, command and baseline is reused and takes seconds. Do not click inside the window.",
     "sign.verify_suite_unknown": "Checking can run the whole test suite; how long the last one took is not known. A result already recorded for the same code, command and baseline is reused and takes seconds. Do not click inside the window.",
+    "sign.suite_reused": "suite: reused from {run}",
+    "sign.suite_ran": "suite: ran now ({min} min)",
     "sign.suite_unknown":"Placing runs the whole test suite as the baseline; how long the last suite call took is not known. Do not close this window.",
     "sign.step_order": "Placing order {i} of {n}: {id}",
     "sign.step_baseline_start": "  Test baseline of {id}: started.",
@@ -581,6 +583,7 @@
     "ok.permissions_apply": "{n} permission file(s) written",
     "launcher.what.PERMISOS": "double-click to see and apply the permissions of this project, only for you",
     "dispatch.verified": "Verified {id}.",
+    "dispatch.verify_failed": "Verification of {id} failed ({code}); the director looks at it.",
     "dispatch.placed": "Placed {ids}.",
     "dispatch.stop.halt": "The project is stopped. Nothing was opened.",
     "dispatch.stop.cap": "3 cycles without converging: rethink the order. No further run is proposed until the director writes a new draft or you decide.",
@@ -648,6 +651,7 @@
     "plan.tests_proposed": "tests key proposed: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"} (it is written only after CONFIRM).",
     "plan.tests_missing": "the \"tests\" key is missing in .analucia/project.json: no test runner was recognised. It has two fields, \"command\" and \"report\" (\"tap\" or \"junit:<path>\").",
     "adopt.tests_proposed": "tests key proposed for .analucia/project.json: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}. This audit writes nothing there; the setup writes it only after CONFIRM.",
+    "sign.check_corrected": "check corrected on {date} by the owner's decision: {words}",
     "drafts.no_tests_key": "{where} runs the tests and .analucia/project.json has no \"tests\" key: add \"tests\" with its two fields, \"command\" and \"report\" (\"tap\" or \"junit:<path>\")."
   }
 }

@@ -23,7 +23,7 @@ function repo(mode) {
   const key = mode === 'set' ? { release_denylist: list } : mode === 'missing' ? { release_denylist: join(root, 'nope.txt') } : {};
   mkdirSync(join(root, '.analucia'), { recursive: true });
   writeFileSync(join(root, '.analucia', 'project.json'), JSON.stringify({ github_owner: 'example', ...key }));
-  writeFileSync(join(root, '.analucia', 'events.jsonl'), `${JSON.stringify({ type: 'run.started', subject: 'ORD-0001', ts: '2026-01-01T00:00:00.000Z' })}\n`);
+  writeFileSync(join(root, '.analucia', 'events.jsonl'), `${JSON.stringify({ type: 'run.started', subject: 'ORD-0001', ts: '2026-01-01T00:00:00.000Z', prev: null })}\n`);
   git(root, 'init', '-q', '-b', 'main');
   git(root, 'remote', 'add', 'origin', 'https://example@github.com/example/shop.git');
   git(root, 'config', 'credential.https://github.com.username', 'example');

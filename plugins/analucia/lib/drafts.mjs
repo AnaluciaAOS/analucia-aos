@@ -27,6 +27,7 @@ import { LINT_SINCE, kindOf, libraryProblems, lintOrder } from './order-linter.m
 export { LINT_SINCE } from './order-linter.mjs';
 import { screensOf } from './smoke-check.mjs';
 import { assumesProblems, baseProblems, requestPath, requestProblems, secretAskProblems } from './draft-request.mjs';
+import { hashPipeProblem } from './hash-check.mjs';
 import { decisionProblems, dependsWhyProblems, draftDecision, oneDeliverableProblems } from './orders-from-decisions.mjs';
 
 export const rollbackName = (id) => `${id}.rollback.md`;
@@ -220,6 +221,8 @@ export function listDrafts(root) {
       // ORD-0068 part 4 (OBS-269): a build whose checks run the tests, in a project that does not say how: a warning.
       const runsTests = (parsed?.checks ?? []).some((c) => /\bcheck\s+suite\b|\baos(?:\.mjs)?["']?\s+tests\b/.test(String(c?.run ?? '')));
       if (runsTests && kindOf(readSub(order)) === 'build' && !readProject(root)?.tests) warnings.push(catalog(personLocale(root))('drafts.no_tests_key', { where: verify }));
+      // ORD-0082 part 3 (OBS-301): a hash tool cut with tr, cut, sed or awk breaks on the "*" of Windows.
+      for (const c of [...(parsed?.preflight ?? []), ...(parsed?.checks ?? [])]) { const w = hashPipeProblem(c?.run); if (w) warnings.push(`${verify}: check "${c?.name ?? '?'}": ${w}`); }
       // The locks judge the orders written from this day on (like the other "since" rules): earlier drafts are history.
       let created = '';
       try { created = parseFrontMatter(readSub(order)).fields.get('created')?.value ?? ''; } catch { /* reported above */ }

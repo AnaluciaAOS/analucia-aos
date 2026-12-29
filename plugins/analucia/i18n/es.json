@@ -375,6 +375,8 @@
     "sign.suite_took": "Al colocar se corren todas las pruebas como punto de partida; la última corrida registrada tardó unos {min} min. No cierres esta ventana.",
     "sign.verify_suite": "Al verificar pueden correr todas las pruebas; la última tardó unos {min} min. Un resultado ya registrado para el mismo código, comando y punto de partida se reutiliza y tarda segundos. No hagas clic dentro de la ventana.",
     "sign.verify_suite_unknown": "Al verificar pueden correr todas las pruebas; no se sabe cuánto tardó la última. Un resultado ya registrado para el mismo código, comando y punto de partida se reutiliza y tarda segundos. No hagas clic dentro de la ventana.",
+    "sign.suite_reused": "suite: reused from {run}",
+    "sign.suite_ran": "suite: ran now ({min} min)",
     "sign.suite_unknown":"Al colocar se corren todas las pruebas como punto de partida; no se sabe cuánto tardó la última corrida. No cierres esta ventana.",
     "sign.step_order": "Colocando la orden {i} de {n}: {id}",
     "sign.step_baseline_start": "  Punto de partida de pruebas de {id}: empezó.",
@@ -581,6 +583,7 @@
     "ok.permissions_apply": "se escribieron {n} archivo(s) de permisos",
     "launcher.what.PERMISOS": "doble clic para ver y aplicar los permisos de este proyecto, solo para ti",
     "dispatch.verified": "Verificada {id}.",
+    "dispatch.verify_failed": "La verificación de {id} falló ({code}); la revisa el director.",
     "dispatch.placed": "Colocadas: {ids}.",
     "dispatch.stop.halt": "El proyecto está detenido. No se abrió nada.",
     "dispatch.stop.cap": "3 ciclos sin converger: repensar la orden. No se propone otra corrida hasta que haya un borrador nuevo del director o tú decidas otra cosa.",
@@ -648,6 +651,7 @@
     "plan.tests_proposed": "propuesta de clave tests: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"} (se escribe solo después de CONFIRM).",
     "plan.tests_missing": "falta la clave \"tests\" en .analucia/project.json: no se reconoció ningún ejecutor de pruebas. Tiene dos campos, \"command\" y \"report\" (\"tap\" o \"junit:<ruta>\").",
     "adopt.tests_proposed": "propuesta de clave tests para .analucia/project.json: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}. Esta auditoría no escribe ahí; la configuración la escribe solo después de CONFIRM.",
+    "sign.check_corrected": "check corrected on {date} by the owner's decision: {words}",
     "drafts.no_tests_key": "{where} corre las pruebas y .analucia/project.json no tiene la clave \"tests\": agrega \"tests\" con los dos campos, \"command\" y \"report\" (\"tap\" o \"junit:<ruta>\")."
   }
 }

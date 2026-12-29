@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCK_REL, hashLF, readLock } from './lock.mjs';
+import { formalCheck } from './formal-amendment.mjs';
 import { appendEvent, readLog, timestampFor } from './log.mjs';
 import { formatId, nextId, parseId } from './ids.mjs';
 import { RuleError, replay } from './state.mjs';
@@ -143,7 +144,7 @@ const budgetSection = (b) => [
   '',
 ].join('\n');
 
-function writeLockEntry(root, rel, bytes, now) {
+export function writeLockEntry(root, rel, bytes, now) {
   const p = join(root, LOCK_REL);
   const lock = readLock(root) ?? {};
   const next = { written_by: 'director', normalization: 'LF', ...lock, files: { ...(lock.files ?? {}), [rel]: hashLF(bytes) }, date: timestampFor(root, now).slice(0, 10) };
@@ -155,13 +156,15 @@ function writeLockEntry(root, rel, bytes, now) {
 
 // Writes the amendment to its protected path, lists it in the lock and records it. Used by `aos amend` (no deviation)
 // and by FIRMAR once the owner confirmed a deviation.
-export function placeAmendment(root, id, text, orderId, { now = new Date() } = {}) {
+export function placeAmendment(root, id, text, orderId, { now = new Date(), formal = null } = {}) {
   const rel = `${AMENDMENTS_REL}/${id}.md`;
   mkdirSync(join(root, AMENDMENTS_REL), { recursive: true });
   const bytes = Buffer.from(String(text).replace(/\r\n/g, '\n'), 'utf8');
   writeFileSync(join(root, rel), bytes);
   writeLockEntry(root, rel, bytes, now);
-  appendEvent(root, { type: 'record.amended', actor: 'director', subject: orderId, payload: { amendment: id } }, { now });
+  appendEvent(root, { type: 'record.amended', actor: 'director', subject: orderId, payload: { amendment: id, formal: Boolean(formal?.formal), ...(formal?.formal ? { lines: formal.lines } : {}) } }, { now });
+  // ORD-0083 part 2: a purely formal amendment of a delivered order leaves it `delivered`; a verified or doubtful one goes back.
+  if (formal?.formal && replay(readLog(root).events).orders[orderId]?.state === 'delivered') return rel;
   // ORD-0051 part 5 item 1: an amendment on a delivered or verified order sends it back to `queued` by itself, so the
   // dispatcher proposes the next run: no empty run, no comment at FIRMAR. Two recorded transitions of the existing table.
   const state = replay(readLog(root).events).orders[orderId]?.state;
@@ -203,7 +206,8 @@ export function amend(root, orderId, { textFile, decision, deviation = null, tit
     writeFileSync(join(root, rel), text);
     return { id, rel, pending: true, budget };
   }
-  return { id, rel: placeAmendment(root, id, text, orderId, { now }), pending: false, budget };
+  const formal = formalCheck(root, orderId, body);
+  return { id, rel: placeAmendment(root, id, text, orderId, { now, formal }), pending: false, budget, formal: formal.formal };
 }
 
 // FIRMAR, after the owner's typed confirmation: places the pending amendment. Removes the waiting copy.
