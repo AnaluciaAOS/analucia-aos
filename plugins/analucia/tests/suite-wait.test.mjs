@@ -29,6 +29,7 @@ function project(suite) {
 const tap = (passing, failing) => `const l = ['TAP version 13'];
 for (let i = 1; i <= ${passing}; i++) l.push('ok ' + i + ' - good ' + i, '  ---', '  duration_ms: ' + i, '  ...');
 for (let i = 1; i <= ${failing}; i++) l.push('not ok ' + (${passing} + i) + ' - bad ' + i);
+l.push('# tests ${passing + failing}', '# pass ${passing}', '# fail ${failing}', '# cancelled 0', '# skipped 0');
 console.log(l.join('\\n')); console.error('noise on stderr');\n`;
 const done = (root) => rmSync(root, { recursive: true, force: true });
 

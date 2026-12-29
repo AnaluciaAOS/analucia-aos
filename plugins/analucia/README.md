@@ -1,6 +1,6 @@
 # analucia (plugin)
 
-Core plugin of Analucia AOS, version 0.26.0.
+Core plugin of Analucia AOS, version 0.26.1.
 
 ## A first session (adoption, ORD-0078)
 

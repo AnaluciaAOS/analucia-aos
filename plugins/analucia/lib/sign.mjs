@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { listDrafts, placeDraftsWatched } from './drafts.mjs';
 import { readProject } from './cost.mjs';
 import { halfPlaced, orderFilesOf, withdrawPlacement } from './half-placed.mjs';
-import { lastSuiteMs } from './not-worse.mjs';
+import { lastSuiteMs, suiteOutcome } from './not-worse.mjs';
 import { clickWaitingLine } from './owner-steps.mjs';
 import { confirmAmendment, pendingAmendments } from './orders-from-decisions.mjs';
 import { waitingRuns } from './run-wait.mjs';
+import { correctionsOf } from './verify-fix.mjs';
 import { deleteOrderBranch } from './branches.mjs';
 import { applyStraight, mergesWithoutTrailer, ownCommits } from './linear-merge.mjs';
 import { refuseCommits } from './guards.mjs';
@@ -320,6 +321,8 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
     }
     if (after.has(id)) out(t('sign.commits_after', { id, n: after.get(id).length, list: listLine(after.get(id)) }));
     out(t('sign.checking', { id, title: titleOf(root, id) }));
+    // ORD-0082 part 5: a check the director corrected is said before it is run, with the owner's words.
+    for (const c of correctionsOf(readLog(root).events, id)) out(t('sign.check_corrected', { date: c.date, words: c.decision }));
     // ORD-0077 (OBS-379): how long the last suite took, that a recorded result is reused, and not to click in the window.
     if (readProject(root)?.tests) {
       const ms = lastSuiteMs(root);
@@ -333,8 +336,18 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
       const row = c.passed ? null : rows.find((r) => normName(r.check) === normName(c.name));
       if (row) out(t('sign.who_fixes', { who: row.who, action: row.action }));
     };
+    // ORD-0081 part 6: when the verification ends, one line says whether the suite was reused or ran now.
+    const began = new Date().toISOString();
+    const suiteLine = () => {
+      try {
+        if (!readProject(root)?.tests) return;
+        const o = suiteOutcome(root, id, began);
+        if (o) out(o.reused ? t('sign.suite_reused', { run: o.reused }) : t('sign.suite_ran', { min: o.ranMin }));
+      } catch { /* a help */ }
+    };
     try {
       const r = verify(root, id, { onCheck, onSwitch: ({ from, to }) => out(t('branch.switched', { id, from, to })) });
+      suiteLine();
       out(t('sign.evidence', { path: r.evidence }));
       out(t('sign.ready', { id }));
       // ORD-0051 part 1 item 7: how many tests changed their expected result, before the typed CLOSE.
@@ -342,6 +355,7 @@ async function signOrders(root, { t, ask, out, now, push, open }) {
       passed.push(id);
     } catch (x) {
       if (!x.code) throw x;
+      suiteLine();
       if (x.evidence) out(t('sign.evidence', { path: x.evidence }));
       if (x.code === 'E_VERIFY_BRANCH') out(t('sign.branch_blocked', { id, expected: x.expected, current: x.current })); // ORD-0064
       // ORD-0043 part 2: every failed check is of class form → the owner may waive each one with a written reason.

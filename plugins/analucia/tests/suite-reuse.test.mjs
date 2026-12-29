@@ -17,7 +17,7 @@ const aos = (root, args) => spawnSync(process.execPath, [AOS, ...args, '--root',
 const git = (root, ...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
 const suite = (ok) => `const fs = require('node:fs');
 fs.appendFileSync('.analucia/runs.txt', 'run\\n');
-console.log('TAP version 13\\n${ok ? 'ok' : 'not ok'} 1 - the test');
+console.log('TAP version 13\\n${ok ? 'ok' : 'not ok'} 1 - the test\\n# tests 1\\n# pass ${ok ? 1 : 0}\\n# fail ${ok ? 0 : 1}\\n# cancelled 0\\n# skipped 0');
 process.exit(${ok ? 0 : 1});
 `;
 const runs = (root) => (existsSync(join(root, '.analucia', 'runs.txt')) ? readFileSync(join(root, '.analucia', 'runs.txt'), 'utf8').split('\n').filter(Boolean).length : 0);

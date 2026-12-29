@@ -56,7 +56,8 @@ test('each check is tried: pass, fail on the tree, cannot run yet, and the ones 
   assert.match(by(r, 'does not parse').why, /does not parse \(bash -n\)/);
   assert.equal(by(r, 'bad pattern').status, 'own');
   assert.match(by(r, 'bad pattern').why, /does not compile/);
-  assert.equal(by(r, 'needs the commit').status, 'cannot');
+  assert.equal(by(r, 'needs the commit').status, 'fail', 'ORD-0082: {order_commit} runs with HEAD as a stand-in (this folder is no git repository, so it fails)');
+  assert.match(by(r, 'needs the commit').why, /ran with HEAD as a stand-in: fail/);
   assert.equal(by(r, 'needs the report').status, 'cannot');
   assert.equal(by(r, 'fine line').status, 'pass');
   assert.equal(by(r, 'broken line').status, 'own');
@@ -64,7 +65,8 @@ test('each check is tried: pass, fail on the tree, cannot run yet, and the ones 
   assert.equal(r.problems.length, 3, r.problems.join('\n'));
   const text = tryLines(r).join('\n');
   assert.match(text, /\[FIX: its own text\] check "does not parse"/);
-  assert.match(text, /\[cannot run yet\] check "needs the commit"/);
+  assert.match(text, /\[fail on the real tree now\] check "needs the commit" — ran with HEAD as a stand-in: fail/);
+  assert.match(text, /\[cannot run yet\] check "needs the report"/);
   assert.match(text, /\[fail on the real tree now\] check "not built yet"/);
 });
 
@@ -79,7 +81,7 @@ test('a failing preflight check is a problem; a draft whose checks are all fine 
   const cli = aos(good, ['drafts', '--try', 'draft-tried']);
   assert.equal(cli.status, 0, cli.stdout + cli.stderr);
   assert.match(cli.stdout, /draft-tried \(would be DEMO-0001, not yet given\): 3 check\(s\) tried/);
-  assert.match(cli.stdout, /1 pass · 1 fail on the real tree now · 1 cannot run yet · 0 to fix/);
+  assert.match(cli.stdout, /1 pass · 2 fail on the real tree now · 0 cannot run yet · 0 to fix/);
 });
 
 test('--no-run parses and compiles but runs nothing; an unknown draft and a missing name are refused', () => {

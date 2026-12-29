@@ -8,10 +8,10 @@ Who acts: `director`
 
 ## What to do next
 
-**Decide what happens to the order (amend its budget or issue a new order); the executor stops.** (director)
+**Decide what happens to the order: withdraw it with aos order withdraw and issue a new order (an amendment never raises the budget); the executor stops.** (director)
 
 1. Executor: stop and report; do not retry.
-2. Director: read `aos history ORD-NNNN` and the evidence, then write an amendment (new budget or scope) or a new order.
+2. Director: read `aos history ORD-NNNN` and the evidence, then withdraw the order with `aos order withdraw <ID> --reason "completed by evidence ORD-NNNN | superseded by ORD-NNNN" --decision "<owner words>"` and write a new order. An amendment never raises the budget.
 
 ## Patterns
 

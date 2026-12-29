@@ -9,7 +9,7 @@ const DRAWN = {
   active: ['delivered', 'paused', 'blocked', 'queued'], // active -> queued: SPEC-0002 §3 (budget_exhausted, failed)
   paused: ['active'],
   blocked: ['active'],
-  delivered: ['verified', 'active'], // delivered -> active is rework (counts as reopen, Q-61)
+  delivered: ['verified', 'active', 'superseded'], // delivered -> superseded: ORD-0083, only through `aos order withdraw` (owner's words, evidence commit) // delivered -> active is rework (counts as reopen, Q-61)
   verified: ['closed', 'active'], // verified -> active: ORD-0051 part 5, an amendment or a give-back of a verified order (counts as reopen)
 };
 // "Terminal without delivery": rejected, superseded, cancelled can be entered from any state before delivery.

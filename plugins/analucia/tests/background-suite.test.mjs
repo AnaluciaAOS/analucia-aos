@@ -23,7 +23,7 @@ const SUITE_COMMAND = `node "${AOS.replaceAll('\\', '/')}" check suite ${ID}`;
 // A suite that writes "started" and, when `waits`, does not end until the file "release" exists.
 const SUITE = (waits) => `const fs = require('node:fs');
 fs.writeFileSync('started', '');
-const end = () => console.log('TAP version 13\\nok 1 - good');
+const end = () => console.log('TAP version 13\\nok 1 - good\\n# tests 1\\n# pass 1\\n# fail 0\\n# cancelled 0\\n# skipped 0');
 ${waits ? "const t = setInterval(() => { if (fs.existsSync('release')) { clearInterval(t); end(); } }, 50);" : 'end();'}
 `;
 

@@ -7,11 +7,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { watchSuite } from './background.mjs';
 import { liveCheck } from './live-check.mjs';
-import { runProjectTests, compareTests, baselineRel, recordSuiteCall, writeSuiteLog, suiteLogRel, reusableSuiteCall } from './not-worse.mjs';
+import { runProjectTests, compareTests, baselineRel, recordSuiteCall, suiteFigures, writeSuiteLog, suiteLogRel, reusableSuiteCall } from './not-worse.mjs';
 import { codeIdentity, suiteIdentity } from './suite-identity.mjs';
 import { durationLines } from './check-limit.mjs';
 import { smokeCheck } from './smoke-check.mjs';
 import { textCheck } from './text-check.mjs';
+import { compareFileHash } from './hash-check.mjs';
 import { trailerCheck } from './guards.mjs';
 import { pluginInstall } from './cli.mjs';
 import { resolveOrderCommit, resolveRefArg } from './verify-refs.mjs';
@@ -196,22 +197,47 @@ function checkSuite({ root, args: [id], opts }) {
   const failing = Object.entries(run.tests).filter(([, s]) => s === 'fail').map(([n]) => n);
   // ORD-0067 part 2: the whole output goes to a file; what is printed is a short summary and at most 20 failing names.
   const log = reused ? suiteLogRel(id) : writeSuiteLog(root, id, run.output);
-  const lines = reused
-    ? [`suite: reused from ${run.reused} (same code, command and baseline), not run again`, `suite: ${run.ran} test(s) recorded, ${failing.length} failing`]
-    : [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...durationLines(run.ms, run.slowest ?? []), `suite: whole output in ${log}`];
-  const named = (label, names) => [...names.slice(0, SUITE_NAMES).map((n) => `  ${label}: ${n}`), ...(names.length > SUITE_NAMES ? [`  and ${names.length - SUITE_NAMES} more in ${log}`] : [])];
-  if (!reused) recordSuiteCall(root, id, run, { identity, code }); // ORD-0060: a report may only state the total of a call that is recorded
   const file = join(root, baselineRel(id));
-  if (existsSync(file)) {
-    const before = JSON.parse(readFileSync(file, 'utf8')).tests;
+  const before = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).tests : null;
+  const fig = suiteFigures(run, before);
+  // ORD-0084 (OBS-380): the five figures are always printed; a test of the baseline that did not run is named, never silent.
+  const figures = [`suite: ran ${fig.ran}, passed ${fig.passed}, failed ${fig.failed}, skipped ${fig.skipped}, absent from the baseline ${fig.absent.length}`];
+  const lines = reused
+    ? [`suite: reused from ${run.reused} (same code, command and baseline), not run again`, `suite: ${run.ran} test(s) recorded, ${failing.length} failing`, ...figures]
+    : [`suite: ${run.ran} test(s) ran, ${failing.length} failing`, ...figures, ...durationLines(run.ms, run.slowest ?? []), `suite: whole output in ${log}`];
+  const named = (label, names) => [...names.slice(0, SUITE_NAMES).map((n) => `  ${label}: ${n}`), ...(names.length > SUITE_NAMES ? [`  and ${names.length - SUITE_NAMES} more in ${log}`] : [])];
+  if (!reused) recordSuiteCall(root, id, run, { identity, code }); // ORD-0060: a report may only state the total of a call that is recorded; ORD-0084: a cut call is recorded as cut, never reusable
+  if (run.complete !== true) return fail('executor', 'run the suite again until it ends: a cut run is not a pass', ...lines, `suite: the run was cut: ${run.cut}`, 'suite: a cut run counts as failed and nothing of it is reused');
+  if (before) {
     const c = compareTests(before, run.tests);
-    if (c.worse.length) return fail('executor', 'fix each test listed as WORSE: it passed before the order', ...lines, ...named('WORSE: passed in the baseline, fails now', c.worse), `suite: ${c.worse.length} test(s) went from passing to failing`);
+    const removed = removedTests(root, id);
+    const gone = c.missing.filter((n) => !removed.has(n));
+    if (c.worse.length || gone.length) return fail('executor', 'fix each test listed as WORSE: it passed before the order (or name a test the order removed in the report as "REMOVED: <name>")', ...lines, ...named('WORSE: passed in the baseline, fails now', c.worse), ...named('WORSE: in the baseline, did not run', gone), `suite: ${c.worse.length + gone.length} test(s) went from passing to failing or are absent`);
     if (failing.every((n) => before[n] === 'fail')) return pass(...lines, `suite: ok (${run.ran} test(s) now, none went from passing to failing)`);
   }
   if (failing.length) return fail('executor', 'fix the first failing test named below', ...lines, ...named('FAILING', failing));
   return pass(...lines, 'suite: ok');
 }
+// ORD-0084: the tests the order removed, named in its report on a line "REMOVED: <full test name>".
+function removedTests(root, id) {
+  const body = read(root, `.analucia/evidence/${id}/report.md`) ?? '';
+  return new Set([...body.matchAll(/^\s*(?:[-*]\s*)?REMOVED:\s*(.+?)\s*$/gm)].map((m) => m[1]));
+}
 const SUITE_NAMES = 20;
+
+// ORD-0082 part 1 (OBS-301): the SHA-256 of a file equals the first token of a hash file, ignoring `*`, spaces and CRLF.
+function checkFileHash({ root, args: [file, hashFile] }) {
+  if (!file || !hashFile) return usage('file-hash <file> <hash-file>');
+  const r = compareFileHash(root, file, hashFile);
+  switch (r.state) {
+    case 'nofile': return nothing(`the file ${file} is not there`);
+    case 'nohashfile': return nothing(`the hash file ${hashFile} is not there`);
+    case 'empty': return nothing(`the hash file ${hashFile} is empty`);
+    case 'malformed': return fail('director', `fix the hash file ${hashFile}: its first token must be 64 hexadecimal digits`, `file-hash: the first token of ${hashFile} is not a SHA-256 (${JSON.stringify(r.token)})`);
+    case 'different': return fail('executor', `restore ${file} to the file the hash was taken from, or ask the director`, `file-hash: ${file} has ${r.actual}, ${hashFile} says ${r.stated}`);
+    default: return pass(`file-hash: ok (${file} has the SHA-256 stated in ${hashFile})`);
+  }
+}
 
 function checkPushed({ root, args: [id], opts }) {
   if (!id || typeof opts.branch !== 'string') return usage('pushed <order ID> --branch <branch>');
@@ -347,6 +373,7 @@ export const CHECKS = {
   text: [checkText, 'a text is in (has) or not in (lacks) a file, UTF-8 safe'],
   'report-section': [checkReportSection, 'a section with a body'],
   suite: [checkSuite, 'the project tests, not worse than the baseline'],
+  'file-hash': [checkFileHash, 'the SHA-256 of a file equals the one in a hash file (a * and CRLF are ignored)'],
   pushed: [checkPushed, 'the branch carries the order commit'],
   'public-main': [checkPublicMain, 'the public main has the tree of the release commit'],
   'installed-version': [checkInstalledVersion, 'the plugin version installed'],

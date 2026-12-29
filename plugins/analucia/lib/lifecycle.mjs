@@ -244,6 +244,7 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
   // ORD-0043 part 6: an order the owner sent back for corrections is active with no open run; its next run starts
   // here, with no second transition, within the same attempt budget and after the preflight.
   const rework = order.state === 'active' && !openRun(events, id);
+  if (order.state === 'superseded') throw new RuleError('E_REPLACED', `${id} was withdrawn${order.reason ? ` (${order.reason})` : ''}${order.superseded_by ? `: run ${order.superseded_by} instead` : ''}`);
   if (order.state !== 'queued' && !rework) throw new RuleError('E_TRANSITION', `${id} is "${order.state}"; "run start" needs "queued"`);
   const attempts = runsOf(events, id).length;
   if (attempts >= budget.max_attempts) {
@@ -251,7 +252,7 @@ export function runStart(root, id, { now = new Date(), agent } = {}) {
       type: 'run.finished', actor: 'executor', subject: id, agent,
       payload: { run: attempts + 1, outcome: 'budget_exhausted', refused_start: true, budget },
     }, { now });
-    throw new RuleError('E_BUDGET', `${id} already used ${attempts} of ${budget.max_attempts} attempts; recorded outcome budget_exhausted. The director decides what happens next (amendment or new order)`);
+    throw new RuleError('E_BUDGET', `${id} already used ${attempts} of ${budget.max_attempts} attempts; recorded outcome budget_exhausted. The director decides what happens next: aos order withdraw and a new order (an amendment never raises the budget)`);
   }
   const { tier, pins, warning } = riskTier(root, id, events);
   const warnings = warning ? [warning] : [];
@@ -347,7 +348,7 @@ export function resumeOrder(root, id, { now = new Date(), agent, reason } = {}) 
   const attempts = runsOf(events, id).length;
   if (attempts >= budget.max_attempts) {
     appendEvent(root, { type: 'run.finished', actor: 'executor', subject: id, agent, payload: { run: attempts + 1, outcome: 'budget_exhausted', refused_start: true, budget } }, { now });
-    throw new RuleError('E_BUDGET', `${id} already used ${attempts} of ${budget.max_attempts} attempts; recorded outcome budget_exhausted. The director decides what happens next (amendment or new order)`);
+    throw new RuleError('E_BUDGET', `${id} already used ${attempts} of ${budget.max_attempts} attempts; recorded outcome budget_exhausted. The director decides what happens next: aos order withdraw and a new order (an amendment never raises the budget)`);
   }
   // ORD-0043 part 3: leaving `blocked` on a written reason runs the preflight first; a failing check starts nothing.
   if (byReason) requirePreflight(root, id, { now, optional: true });

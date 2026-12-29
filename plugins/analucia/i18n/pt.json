@@ -375,6 +375,8 @@
     "sign.suite_took": "Ao colocar, todos os testes são executados como linha de base; a última execução registrada levou cerca de {min} min. Não feche esta janela.",
     "sign.verify_suite": "Ao verificar, todos os testes podem ser executados; a última execução levou cerca de {min} min. Um resultado já registrado para o mesmo código, comando e linha de base é reutilizado e leva segundos. Não clique dentro da janela.",
     "sign.verify_suite_unknown": "Ao verificar, todos os testes podem ser executados; não se sabe quanto durou a última. Um resultado já registrado para o mesmo código, comando e linha de base é reutilizado e leva segundos. Não clique dentro da janela.",
+    "sign.suite_reused": "suite: reused from {run}",
+    "sign.suite_ran": "suite: ran now ({min} min)",
     "sign.suite_unknown":"Ao colocar, todos os testes são executados como linha de base; não se sabe quanto durou a última execução. Não feche esta janela.",
     "sign.step_order": "Colocando a ordem {i} de {n}: {id}",
     "sign.step_baseline_start": "  Linha de base de testes de {id}: começou.",
@@ -581,6 +583,7 @@
     "ok.permissions_apply": "{n} arquivo(s) de permissões escrito(s)",
     "launcher.what.PERMISOS": "duplo clique para ver e aplicar as permissões deste projeto, só para você",
     "dispatch.verified": "Verificada {id}.",
+    "dispatch.verify_failed": "A verificação de {id} falhou ({code}); o diretor a revisa.",
     "dispatch.placed": "Colocadas: {ids}.",
     "dispatch.stop.cap": "3 ciclos sem convergir: repense a ordem. Nenhuma nova rodada é proposta até o diretor escrever um novo rascunho ou você decidir.",
     "dispatch.stop.halt":"O projeto está parado. Nada foi aberto.",
@@ -648,6 +651,7 @@
     "plan.tests_proposed": "chave tests proposta: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"} (só é escrita depois de CONFIRM).",
     "plan.tests_missing": "falta a chave \"tests\" em .analucia/project.json: nenhum executor de testes foi reconhecido. Ela tem dois campos, \"command\" e \"report\" (\"tap\" ou \"junit:<caminho>\").",
     "adopt.tests_proposed": "chave tests proposta para .analucia/project.json: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}. Esta auditoria não escreve ali; a configuração só escreve depois de CONFIRM.",
+    "sign.check_corrected": "check corrected on {date} by the owner's decision: {words}",
     "drafts.no_tests_key": "{where} roda os testes e .analucia/project.json não tem a chave \"tests\": adicione \"tests\" com os dois campos, \"command\" e \"report\" (\"tap\" ou \"junit:<caminho>\")."
   }
 }

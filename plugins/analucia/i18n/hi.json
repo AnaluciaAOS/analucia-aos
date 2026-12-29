@@ -375,6 +375,8 @@
     "sign.suite_took": "रखते समय आधार-रेखा के लिए पूरे परीक्षण चलते हैं; पिछली दर्ज बार में लगभग {min} मिनट लगे थे। यह विंडो बंद न करें।",
     "sign.verify_suite": "जाँच में पूरे परीक्षण चल सकते हैं; पिछली बार लगभग {min} मिनट लगे थे। उसी कोड, कमांड और आधार-रेखा का पहले से दर्ज परिणाम दोबारा इस्तेमाल होता है और कुछ सेकंड लगते हैं। विंडो के अंदर क्लिक न करें।",
     "sign.verify_suite_unknown": "जाँच में पूरे परीक्षण चल सकते हैं; पिछली बार कितना समय लगा, यह पता नहीं। उसी कोड, कमांड और आधार-रेखा का पहले से दर्ज परिणाम दोबारा इस्तेमाल होता है और कुछ सेकंड लगते हैं। विंडो के अंदर क्लिक न करें।",
+    "sign.suite_reused": "suite: reused from {run}",
+    "sign.suite_ran": "suite: ran now ({min} min)",
     "sign.suite_unknown":"रखते समय आधार-रेखा के लिए पूरे परीक्षण चलते हैं; पिछली बार कितना समय लगा, यह पता नहीं। यह विंडो बंद न करें।",
     "sign.step_order": "क्रम {n} में से {i} रखा जा रहा है: {id}",
     "sign.step_baseline_start": "  {id} की परीक्षण आधार-रेखा: शुरू हुई।",
@@ -581,6 +583,7 @@
     "ok.permissions_apply": "{n} अनुमति फ़ाइल(ें) लिखी गईं",
     "launcher.what.PERMISOS": "इस प्रोजेक्ट की अनुमतियाँ देखने और लागू करने के लिए डबल-क्लिक करें, सिर्फ़ आपके लिए",
     "dispatch.verified": "{id} सत्यापित।",
+    "dispatch.verify_failed": "{id} का सत्यापन विफल ({code}); निदेशक इसे देखता है।",
     "dispatch.placed": "रखे गए: {ids}।",
     "dispatch.stop.halt": "प्रोजेक्ट रुका हुआ है। कुछ नहीं खोला गया।",
     "dispatch.stop.cap": "3 cycles without converging: rethink the order. No further run is proposed until the director writes a new draft or you decide.",
@@ -648,6 +651,7 @@
     "plan.tests_proposed": "tests कुंजी का प्रस्ताव: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"} (केवल CONFIRM के बाद लिखी जाती है)।",
     "plan.tests_missing": ".analucia/project.json में \"tests\" कुंजी नहीं है: कोई परीक्षण रनर पहचाना नहीं गया। इसके दो फ़ील्ड हैं, \"command\" और \"report\" (\"tap\" या \"junit:<पथ>\")।",
     "adopt.tests_proposed": ".analucia/project.json के लिए tests कुंजी का प्रस्ताव: \"tests\": {\"command\": \"{command}\", \"report\": \"{report}\"}। यह ऑडिट वहाँ कुछ नहीं लिखता; सेटअप केवल CONFIRM के बाद लिखता है।",
+    "sign.check_corrected": "check corrected on {date} by the owner's decision: {words}",
     "drafts.no_tests_key": "{where} परीक्षण चलाता है और .analucia/project.json में \"tests\" कुंजी नहीं है: दो फ़ील्ड \"command\" और \"report\" (\"tap\" या \"junit:<पथ>\") के साथ \"tests\" जोड़ें।"
   }
 }

@@ -14,9 +14,10 @@ import { dirname, join, resolve } from 'node:path';
 import { ID_PLACEHOLDER, isTopicDraft, listDrafts, nextOrderId } from './drafts.mjs';
 import { plannedChanges } from './order-linter.mjs';
 import { findBash } from './lifecycle.mjs';
+import { runCutting } from './proc-tree.mjs';
+import { hashPipeProblem } from './hash-check.mjs';
 
 const NEEDS_ORDER = [
-  [/\{order_commit\}/, "the order's commit"],
   [/(^|[\s/"'])report\.md\b|\.analucia\/evidence\//, "the order's report or evidence"],
   [/refs\/remotes\/origin\/|origin\/ord-/, "the order's pushed branch"],
   [/\b(?:run finish|report check|smoke check|tests compare|trailer check)\b/, "the order's own run"],
@@ -88,17 +89,26 @@ export function tryDraft(root, key, { run = true, timeout = 60000 } = {}) {
       if (r.status === 2) { bad = `the pattern ${JSON.stringify(pattern)} does not compile (${mode}): ${(r.stderr || '').trim().split('\n').at(-1)}`; break; }
     }
     if (bad) { add('own', bad); continue; }
+    // ORD-0082 part 3: a hash tool cut with tr, cut, sed or awk is a fault of the check's own text.
+    const piped = hashPipeProblem(cmd);
+    if (piped) { add('own', piped); continue; }
     // (c) one that needs the order itself cannot run yet; the others are run on the real tree
     const needs = NEEDS_ORDER.find(([re]) => re.test(cmd));
     if (needs) { add('cannot', `needs ${needs[1]}, which does not exist yet`); continue; }
     if (!run) { add('cannot', 'not run (--no-run)'); continue; }
-    const r = sh(bash, ['-c', cmd], { cwd: root, timeout, maxBuffer: 16 * 1024 * 1024 });
+    // ORD-0082 part 4 (OBS-301): {order_placed} and {order_commit} run with HEAD in their place and say so.
+    const stand = /\{order_(?:placed|commit)\}/.test(cmd);
+    const real = stand ? cmd.replace(/\{order_(?:placed|commit)\}/g, 'HEAD') : cmd;
+    const r = runCutting(bash, ['-c', real], { cwd: root, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout }); // ORD-0081 part 4: a cut ends the process tree
     const expect = Number.isInteger(c.expect_exit) ? c.expect_exit : 0;
-    if (r.error?.code === 'ETIMEDOUT') add('fail', `did not end in ${Math.round(timeout / 1000)} seconds`);
-    else if (r.status === expect) add('pass', `exit ${r.status}`);
+    const prefix = stand ? 'ran with HEAD as a stand-in: ' : '';
+    const text = `${r.stderr || ''}${r.stdout || ''}`;
+    if (stand && (r.status === 126 || r.status === 127 || /syntax error|command not found/i.test(text))) add('own', `the command itself fails with HEAD as a stand-in (exit ${r.status}): ${text.trim().split('\n').at(-1)?.slice(0, 120) ?? ''}`);
+    else if (r.error?.code === 'ETIMEDOUT') add('fail', `${prefix}did not end in ${Math.round(timeout / 1000)} seconds`);
+    else if (r.status === expect) add('pass', `${prefix}${stand ? 'pass, ' : ''}exit ${r.status}`);
     else {
-      const last = `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').at(-1) ?? '';
-      add('fail', `exit ${r.status}, expected ${expect}${last ? ` (${last.slice(0, 120)})` : ''}`);
+      const last = text.trim().split('\n').at(-1) ?? '';
+      add('fail', `${prefix}${stand ? 'fail, ' : ''}exit ${r.status}, expected ${expect}${last ? ` (${last.slice(0, 120)})` : ''}`);
       if (c.section === 'preflight') problems.push(`preflight "${name}" fails on the real tree (a preflight check must pass on the untouched tree): exit ${r.status}, expected ${expect}`);
     }
   }
@@ -113,7 +123,7 @@ export function tryDraft(root, key, { run = true, timeout = 60000 } = {}) {
       if (after) try {
         for (const x of pre) {
           const c = (file.preflight ?? []).find((y) => String(y?.name) === x.name);
-          const r = sh(bash, ['-c', String(c?.run ?? '')], { cwd: after.dir, timeout, maxBuffer: 16 * 1024 * 1024 });
+          const r = runCutting(bash, ['-c', String(c?.run ?? '')], { cwd: after.dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout });
           const expect = Number.isInteger(c?.expect_exit) ? c.expect_exit : 0;
           if (r.status === expect) x.why += '; also holds where the order\'s work is done';
           else {

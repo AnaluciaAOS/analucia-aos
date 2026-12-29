@@ -24,7 +24,7 @@ delete env.CLAUDE_CODE_SESSION_ID;
 const aos = (root, args, extra = {}) => spawnSync(process.execPath, [AOS, ...args, '--root', root], { cwd: root, encoding: 'utf8', input: '', env: { ...env, ...extra } });
 
 // The fake suite of the project: two passing tests in TAP, and one line in calls.txt per call.
-const SUITE = "require('node:fs').appendFileSync('calls.txt', 'x\\n'); console.log('TAP version 13\\nok 1 - first\\nok 2 - second');\n";
+const SUITE = "require('node:fs').appendFileSync('calls.txt', 'x\\n'); console.log('TAP version 13\\nok 1 - first\\nok 2 - second\\n# tests 2\\n# pass 2\\n# fail 0\\n# cancelled 0\\n# skipped 0');\n";
 
 function project({ tests = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'aos-half-'));
