@@ -1,6 +1,6 @@
-analucia docs for plugin version 0.26.1
+analucia docs for plugin version 0.26.2
 
-# Analucia AOS docs — plugin `analucia` 0.26.1
+# Analucia AOS docs — plugin `analucia` 0.26.2
 
 Read the docs of this version, not what you remember. Run commands as `node plugins/analucia/bin/aos.mjs <command>` from the repo root.
 

@@ -57,10 +57,28 @@ export function parseTap(text) {
 }
 
 // ORD-0084: the closing summary of a TAP run ("# tests N", "# pass N", …). Null when the runner never printed it (the run was cut).
+// ORD-0088: a command may hold several TAP runs. A summary is a block: the consecutive "# <key> N" lines from "# tests N", with at
+// least tests, pass and fail. The figures of every block are added; an isolated line that looks like one is not a block.
 export function parseTapSummary(text) {
-  const out = {};
-  for (const m of String(text).replace(/\r\n/g, '\n').matchAll(/^# (tests|pass|fail|cancelled|skipped|todo) (\d+)\s*$/gm)) out[m[1]] = Number(m[2]);
-  return 'tests' in out && 'pass' in out && 'fail' in out ? out : null;
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  const total = {};
+  let blocks = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^# tests \d+\s*$/.test(lines[i])) continue;
+    const block = {};
+    let j = i;
+    for (; j < lines.length; j++) {
+      const m = /^# (\w+) (\d+(?:\.\d+)?)\s*$/.exec(lines[j]);
+      if (!m) break;
+      if (!(m[1] in block)) block[m[1]] = Number(m[2]);
+    }
+    if ('tests' in block && 'pass' in block && 'fail' in block) {
+      blocks++;
+      for (const k of ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo']) if (k in block) total[k] = (total[k] ?? 0) + block[k];
+      i = j - 1;
+    }
+  }
+  return blocks ? total : null;
 }
 // ORD-0084: a run is complete only when its closing summary was printed and the count in it equals the tests recorded.
 // Returns null when complete, else the sentence that says why not.
